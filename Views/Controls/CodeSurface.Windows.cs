@@ -37,6 +37,7 @@ internal sealed class NativeCodeSurface : Controls.Grid
     private static readonly Native.Thickness EmptyThickness = new(0);
     private const PointOptions ClientPoint = PointOptions.Start | PointOptions.ClientCoordinates | PointOptions.AllowOffClient;
     private const int HighlightLimit = 128;
+    private const int SyntaxBatchSize = 128;
     private const int GutterLimit = 320;
     private readonly CodeViewer _owner;
     private readonly ReadingBox _editor = new();
@@ -50,6 +51,7 @@ internal sealed class NativeCodeSurface : Controls.Grid
     private readonly Brushes.SolidColorBrush _editorText = new();
     private readonly Brushes.SolidColorBrush _editorBackground = new();
     private readonly Windows.UI.ViewManagement.AccessibilitySettings _accessibility = new();
+    private int _syntaxRevision;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private CodeProjection? _projection;
     private CodeDocument? _source;
@@ -211,10 +213,38 @@ internal sealed class NativeCodeSurface : Controls.Grid
 
     private void PaintSyntax(IReadOnlyList<CodeToken>? tokens)
     {
+        var revision = ++_syntaxRevision;
         if (_highContrast || _projection is not { } projection || tokens is not { Count: > 0 }) return;
-        var range = _editor.Document.GetRange(0, 0);
-        foreach (var token in tokens)
+        var first = Math.Min(tokens.Count, SyntaxBatchSize);
+        PaintSyntaxRange(projection, tokens, 0, first);
+        if (first < tokens.Count) QueueSyntax(projection, tokens, first, revision);
+    }
+
+    private void QueueSyntax(CodeProjection projection, IReadOnlyList<CodeToken> tokens, int start, int revision)
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
+            if (revision != _syntaxRevision || !ReferenceEquals(projection, _projection)) return;
+            var next = Math.Min(tokens.Count, start + SyntaxBatchSize);
+            var document = _editor.Document;
+            document.BatchDisplayUpdates();
+            _editor.IsReadOnly = false;
+            try { PaintSyntaxRange(projection, tokens, start, next); }
+            finally
+            {
+                _editor.IsReadOnly = true;
+                document.ApplyDisplayUpdates();
+            }
+            if (next < tokens.Count) QueueSyntax(projection, tokens, next, revision);
+        });
+    }
+
+    private void PaintSyntaxRange(CodeProjection projection, IReadOnlyList<CodeToken> tokens, int from, int to)
+    {
+        var range = _editor.Document.GetRange(0, 0);
+        for (int i = from; i < to; i++)
+        {
+            var token = tokens[i];
             var start = projection.ToDisplay(token.Start);
             var end = projection.ToDisplay(token.Start + token.Length);
             if (end <= start) continue;
