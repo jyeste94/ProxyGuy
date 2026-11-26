@@ -7,10 +7,12 @@ param(
     [ValidateRange(1, 65535)][int]$ProxyPort = 19090,
     [ValidateSet('All','A','B','C','None')][string]$Scenario = 'All',
     [switch]$Smoke,
+    [switch]$ProveLab,
     [switch]$ScrollAtCapacity,
     [switch]$FilterAt100k,
     [switch]$SkipExport,
     [ValidateRange(0, 1440)][int]$SustainedMinutes = 0,
+    [ValidateSet('50000','100000')][int]$RetentionLimit,
     [ValidateRange(0, 1000)][int]$Cycles = 0,
     [string]$DotnetCountersPath
 )
@@ -18,23 +20,32 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::UserInteractive) {
     throw 'UI Automation requires Windows PowerShell 5.1 and an interactive Windows desktop.'
 }
+if ($ProveLab -and ($SustainedMinutes -gt 0 -or $ScrollAtCapacity -or $FilterAt100k -or $Cycles -gt 0 -or
+        ($PSBoundParameters.ContainsKey('Scenario') -and $Scenario -ne 'None'))) {
+    throw '-ProveLab is a standalone short check of the lab heartbeat/listener and capture under load.'
+}
+if ($ProveLab -or ($SustainedMinutes -gt 0 -and !$PSBoundParameters.ContainsKey('Scenario'))) { $Scenario = 'None' }
 if (!$Smoke -and $SustainedMinutes -gt 0 -and $SustainedMinutes -lt 30) {
     throw 'Use at least 30 sustained minutes outside smoke mode.'
 }
 if ($ScrollAtCapacity -and $FilterAt100k) {
     throw 'Run the 50,000-row scroll and 100,000-row filter in separate runs so each has its own retention policy.'
 }
-$retentionLimit = if ($FilterAt100k) { 100000 } else { 50000 }
+$capacityModeLimit = if ($ScrollAtCapacity) { 50000 } elseif ($FilterAt100k) { 100000 }
+if ($RetentionLimit -and $capacityModeLimit -and $RetentionLimit -ne $capacityModeLimit) {
+    throw 'RetentionLimit must match the selected scroll or filter capacity.'
+}
+$retentionLimit = if ($RetentionLimit) { $RetentionLimit } elseif ($capacityModeLimit) { $capacityModeLimit } else { 50000 }
+if ($Scenario -eq 'None' -and !$ProveLab -and !$SustainedMinutes -and !$Cycles -and !$capacityModeLimit) {
+    throw '-Scenario None requires another workload, -ProveLab or -Cycles.'
+}
 $App = (Resolve-Path -LiteralPath $App).Path
 $marker = Join-Path (Split-Path -Parent $App) 'ProxyGuy.Validation'
 if (![IO.File]::Exists($marker) -or [IO.File]::ReadAllText($marker).Trim() -ne 'local-only-v1') {
     throw 'Refusing to launch: build a separate output with -p:ProxyGuyValidation=true (ProxyGuy.Validation marker required).'
 }
-if (Get-Process ProxyGuy -ErrorAction SilentlyContinue) { throw 'Close existing ProxyGuy instances before measuring.' }
-$lease = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ProxyGuy\system-proxy-lease.json'
-if (Test-Path -LiteralPath $lease) { throw 'An existing Windows proxy lease was found. The benchmark will not touch it.' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'OutputDirectory must not already exist.' }
-$out = ([IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))).FullName.TrimEnd('\')
+$out = (New-Item -ItemType Directory -Path ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))).FullName
 $profileDirectory = [IO.Directory]::CreateDirectory((Join-Path $out 'profile')).FullName
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $settingsJson = @{ Version = 1; Workspace = @{ Port = $ProxyPort; RetentionLimit = $retentionLimit; TakeOverSystemProxy = $false; Theme = 'Light' } } |
@@ -42,6 +53,11 @@ $settingsJson = @{ Version = 1; Workspace = @{ Port = $ProxyPort; RetentionLimit
 [IO.File]::WriteAllText((Join-Path $profileDirectory 'settings.json'), $settingsJson, $utf8)
 $metrics = Join-Path $out 'app-metrics.jsonl'
 $uiLog = Join-Path $out 'ui-actions.jsonl'
+$lifecycleLog = Join-Path $out 'app-lifecycle.jsonl'
+$harnessJournal = Join-Path $out 'harness-journal.jsonl'
+$runId = [Guid]::NewGuid().ToString('D')
+$abortName = "Local\ProxyGuy.WindowsMeasure.Abort.$runId"
+$labRequested = [bool]$ProveLab -or $SustainedMinutes -gt 0
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type @'
 using System;
@@ -52,8 +68,6 @@ public static class ProxyGuyMeasureWindows {
 '@
 $dotnet = (Get-Command dotnet.exe).Source
 $harnessOutput = Join-Path $out 'harness'
-& $dotnet build (Join-Path $PSScriptRoot 'WindowsLoad\WindowsLoad.csproj') -c Release -o $harnessOutput *> (Join-Path $out 'harness-build.log')
-if ($LASTEXITCODE -ne 0) { throw "Benchmark harness build failed; see $out\harness-build.log." }
 $harness = Join-Path $harnessOutput 'WindowsLoad.dll'
 if ($DotnetCountersPath) { $DotnetCountersPath = (Resolve-Path -LiteralPath $DotnetCountersPath).Path }
 else {
@@ -70,30 +84,117 @@ $textPattern = [System.Windows.Automation.TextPattern]::Pattern
 $raw = [System.Windows.Automation.TreeWalker]::RawViewWalker
 $clock = [System.Diagnostics.Stopwatch]
 $clockFrequency = $clock::Frequency
-$children = New-Object 'System.Collections.Generic.List[System.Diagnostics.Process]'
+$children = New-Object 'System.Collections.Generic.List[object]'
+$identities = [ordered]@{}
+$cleanupErrors = New-Object 'System.Collections.Generic.List[string]'
 $workloads = New-Object 'System.Collections.Generic.List[object]'
 $actionStates = @{}
 $script:window = $null
 $script:measurement = $null
 $process = $null
 $counters = $null
+$originProcess = $null
+$watchdog = $null
+$lease = $null
+$leaseHeld = $false
+$abort = $null
+$script:abortRecorded = $false
+$workloadsVerified = $false
 $summary = [ordered]@{
-    utcStarted = [DateTime]::UtcNow.ToString('o'); appExe = $App; proxyPort = $ProxyPort; smoke = [bool]$Smoke
+    runId = $runId; status = 'invalid'; utcStarted = [DateTime]::UtcNow.ToString('o'); appExe = $App
+    proxyPort = $ProxyPort; smoke = [bool]$Smoke; proveLab = [bool]$ProveLab
     os = [Environment]::OSVersion.VersionString; machine = $env:COMPUTERNAME; logicalProcessors = [Environment]::ProcessorCount
     processor = $env:PROCESSOR_IDENTIFIER; powershell = $PSVersionTable.PSVersion.ToString(); qpcFrequency = $clockFrequency
     timeZone = [TimeZoneInfo]::Local.Id; utcOffset = [DateTimeOffset]::Now.Offset.ToString()
     scrollAtCapacity = [bool]$ScrollAtCapacity; filterAt100k = [bool]$FilterAt100k; retainedLimit = $retentionLimit
-    sustainedMinutes = $SustainedMinutes; exportRequested = !$Smoke -and !$SkipExport
+    sustainedMinutes = $SustainedMinutes; labVerificationRequested = $labRequested
+    exportRequested = !$Smoke -and !$SkipExport -and ($Scenario -in @('All','A') -or ($SustainedMinutes -gt 0 -and $retentionLimit -eq 100000))
     cyclesRequested = $Cycles; cyclesVerified = 0; externalCounters = 'not installed'; inAppMetrics = 'not observed'
     frameTimes = 'not measured by this harness'; workloads = $workloads; actionStates = $actionStates
+    processIdentities = $identities; harnessJournal = 'harness-journal.jsonl'; watchdogJournal = 'watchdog.jsonl'
+    cleanupErrors = $cleanupErrors
 }
 
+function Write-Harness([string]$Event, $Detail) {
+    $record = [ordered]@{
+        event = $Event; runId = $runId; utc = [DateTime]::UtcNow.ToString('o'); ticks = $clock::GetTimestamp()
+        scenario = if ($script:measurement) { $script:measurement.scenario }; detail = $Detail
+    }
+    [IO.File]::AppendAllText($harnessJournal, (($record | ConvertTo-Json -Compress -Depth 8) + "`r`n"), $utf8)
+}
+
+function Get-ProcessIdentity([Diagnostics.Process]$Child) {
+    $null = $Child.Handle # Pin the original process handle before recording identity or using it for cleanup.
+    $start = $Child.StartTime.ToUniversalTime()
+    [ordered]@{ pid = $Child.Id; processStartUtc = $start.ToString('o'); startUtcTicks = $start.Ticks; sessionId = $Child.SessionId }
+}
+
+function Format-Identity($Identity) { '{0}:{1}' -f $Identity.pid, $Identity.startUtcTicks }
+
+function Add-OwnedProcess([string]$Role, [Diagnostics.Process]$Child) {
+    $entry = [pscustomobject]@{ role = $Role; process = $Child; identity = $null; exitRecorded = $false; forceKilled = $false }
+    $children.Add($entry)
+    $entry.identity = Get-ProcessIdentity $Child
+    $identities[$Role] = $entry.identity
+    Write-Harness 'ProcessStarted' @{ role = $Role; identity = $entry.identity }
+}
+
+function Record-OwnedExit($Entry) {
+    if ($Entry.exitRecorded -or !$Entry.process.HasExited) { return }
+    Write-Harness 'ProcessExitObserved' @{
+        role = $Entry.role; identity = $Entry.identity; exitCode = $Entry.process.ExitCode
+        exitUtc = $Entry.process.ExitTime.ToUniversalTime().ToString('o')
+    }
+    $Entry.exitRecorded = $true
+}
+
+function Signal-RunAbort([string]$Reason) {
+    if ($abort) { $null = $abort.Set() }
+    if (!$script:abortRecorded) {
+        $script:abortRecorded = $true
+        Write-Harness 'RunAborted' @{ reason = $Reason }
+    }
+}
+
+function Assert-RunActive {
+    if ($process -and $process.HasExited) {
+        $reason = "Original app PID $($process.Id) exited unexpectedly (code $($process.ExitCode))."
+    } elseif ($originProcess -and $originProcess.HasExited) {
+        $reason = "Origin PID $($originProcess.Id) exited unexpectedly (code $($originProcess.ExitCode))."
+    } elseif ($watchdog -and ($watchdog.HasExited -or $abort.WaitOne(0))) {
+        $reason = 'Watchdog stopped or signaled abort; see watchdog.jsonl and watchdog.stderr.log.'
+    } else { return }
+    Signal-RunAbort $reason
+    throw $reason
+}
+
+function Stop-Owned($Entry, [int]$GraceMilliseconds, [string]$Reason) {
+    $child = $Entry.process
+    if (!$child.HasExited -and !$child.WaitForExit($GraceMilliseconds)) {
+        # Only kill a directly launched, retained process; never enumerate or kill by PID/name/tree.
+        try { Write-Harness 'RunnerKillRequested' @{ role = $Entry.role; identity = $Entry.identity; reason = $Reason } }
+        finally {
+            try { $child.Kill(); $Entry.forceKilled = $true }
+            catch [InvalidOperationException], [ComponentModel.Win32Exception] { if (!$child.HasExited) { throw } }
+            $child.WaitForExit()
+        }
+        Write-Harness 'RunnerKillFinished' @{ role = $Entry.role; identity = $Entry.identity }
+    }
+    Record-OwnedExit $Entry
+}
+
+function Watch-Cleanup([scriptblock]$Action) {
+    try { & $Action }
+    catch {
+        $cleanupErrors.Add($_.Exception.Message)
+        Write-Warning $_.Exception.Message
+    }
+}
 function Start-Logged([string]$Executable, [string[]]$Arguments, [string]$LogName) {
     $quoted = ($Arguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
     $child = Start-Process -FilePath $Executable -ArgumentList $quoted -WorkingDirectory $out -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $out "$LogName.stdout.log") -RedirectStandardError (Join-Path $out "$LogName.stderr.log")
-    $null = $child.Handle # Keep a process handle so Windows PowerShell can read the real exit code.
-    $children.Add($child)
+    Add-OwnedProcess $LogName $child
     return $child
 }
 
@@ -101,6 +202,7 @@ function Wait-Observed([string]$Description, [scriptblock]$Probe, [int]$Millisec
     $deadline = $clock::GetTimestamp() + [long]($clockFrequency * $Milliseconds / 1000)
     if ($script:measurement) { $deadline = [Math]::Min($deadline, [long]$script:measurement.endTicks) }
     do {
+        Assert-RunActive
         try {
             $observed = & $Probe
             if ($observed) { return $observed }
@@ -155,12 +257,14 @@ function Select-Row($Element) {
 
 function Wait-Tick([long]$Tick) {
     while (($remaining = $Tick - $clock::GetTimestamp()) -gt 0) {
+        Assert-RunActive
         Start-Sleep -Milliseconds ([Math]::Max(1, [int][Math]::Min(70, ($remaining * 1000d / $clockFrequency))))
     }
+    Assert-RunActive
 }
 
 function Invoke-Measured([string]$Name, [scriptblock]$Action) {
-    if ($process.HasExited) { throw "WinUI exited during $($script:measurement.scenario) with code $($process.ExitCode)." }
+    Assert-RunActive
     $start = $clock::GetTimestamp()
     $utc = [DateTime]::UtcNow.ToString('o')
     $state = 'not-run-window-ended'; $detail = $null
@@ -171,12 +275,13 @@ function Invoke-Measured([string]$Name, [scriptblock]$Action) {
     $end = $clock::GetTimestamp()
     if ($state -eq 'observed' -and $end -ge $script:measurement.endTicks) { $state = 'observed-after-window' }
     $record = [ordered]@{
-        scenario = $script:measurement.scenario; action = $Name; utc = $utc; endUtc = [DateTime]::UtcNow.ToString('o')
+        runId = $runId; scenario = $script:measurement.scenario; action = $Name; utc = $utc; endUtc = [DateTime]::UtcNow.ToString('o')
         startTicks = $start; endTicks = $end
         frequency = $clockFrequency; durationMs = ($end - $start) * 1000d / $clockFrequency; state = $state; detail = $detail
     }
     $actionStates[$state] = 1 + $actionStates[$state]
     [IO.File]::AppendAllText($uiLog, (($record | ConvertTo-Json -Compress -Depth 5) + "`r`n"), $utf8)
+    Assert-RunActive
 }
 
 function Set-BenchTheme([string]$Theme) {
@@ -300,8 +405,8 @@ function Get-SaveFileName($Dialog) {
     return $field.FindFirst($scope::Descendants, $edit)
 }
 
-function Measure-Export {
-    $path = Join-Path $out 'during-capture.har'
+function Measure-Export([string]$FileName = 'during-capture.har') {
+    $path = Join-Path $out $FileName
     Invoke-Name 'Tools'
     try {
         Invoke-Name 'Session HAR'
@@ -364,9 +469,12 @@ function Get-Percentiles([double[]]$Samples) {
     }
 }
 
-function Save-ResourceSummary([string]$Folder, $Window) {
+function Save-ResourceSummary([string]$Folder, $Window, [bool]$RequireComplete) {
     $csv = Join-Path $Folder 'processes.csv'
-    if (!(Test-Path -LiteralPath $csv)) { return }
+    if (!(Test-Path -LiteralPath $csv)) {
+        if ($RequireComplete) { throw "Missing process samples for $($Window.scenario)." }
+        return
+    }
     $inWindow = Import-Csv -LiteralPath $csv | Where-Object { [long]$_.ticks -ge $Window.startTicks -and [long]$_.ticks -lt $Window.endTicks }
     $roles = [ordered]@{}
     foreach ($role in ($inWindow | Group-Object role)) {
@@ -376,55 +484,215 @@ function Save-ResourceSummary([string]$Folder, $Window) {
             }
         }
         $roles[$role.Name] = @{
-            pid = [int]$role.Group[0].pid; firstTicks = [long]$role.Group[0].ticks; lastTicks = [long]$role.Group[-1].ticks
+            pid = [int]$role.Group[0].pid; processStartUtc = $role.Group[0].processStartUtc
+            firstTicks = [long]$role.Group[0].ticks; lastTicks = [long]$role.Group[-1].ticks
             cpuPercentOfOneCore = Get-Percentiles $cpu
             workingSetBytes = Get-Percentiles @($role.Group | ForEach-Object { [double]$_.workingSetBytes })
             privateBytes = Get-Percentiles @($role.Group | ForEach-Object { [double]$_.privateBytes })
         }
     }
     [IO.File]::WriteAllText((Join-Path $Folder 'resources.json'), ($roles | ConvertTo-Json -Depth 6), $utf8)
+    if ($RequireComplete) {
+        foreach ($role in 'app', 'origin', 'generator', 'uia', 'watchdog', 'sampler') {
+            if (!$roles.Contains($role)) { throw "Missing in-window process samples for $role in $($Window.scenario)." }
+        }
+    }
 }
 
 function Invoke-Scenario([string]$Name, [int]$Rate, [int]$Seconds, [scriptblock]$Interactions) {
+    Assert-RunActive
     $folder = [IO.Directory]::CreateDirectory((Join-Path $out $Name)).FullName
-    $generator = Start-Logged $dotnet @($harness, 'load', $folder, $originPath, "$ProxyPort", $Name, "$Rate", "$Seconds") "$Name-generator"
-    $windowFile = Join-Path $folder 'window.json'
-    $script:measurement = Wait-Observed 'generator clock window' {
-        if ($generator.HasExited) { throw "Generator exited with $($generator.ExitCode); see $Name-generator.stderr.log." }
-        if (Test-Path -LiteralPath $windowFile) { Get-Content -LiteralPath $windowFile -Raw | ConvertFrom-Json }
-    }
-    $scenarioWindow = $script:measurement
-    if ($script:measurement.frequency -ne $clockFrequency) { throw 'Incompatible stopwatch clocks across processes.' }
+    $generatorRole = "$Name-generator"
+    $samplerRole = "$Name-sampler"
     $sampleStop = Join-Path $folder 'sample-stop'
-    $rolePids = @("app:$($process.Id)", "origin:$($originProcess.Id)", "generator:$($generator.Id)", "uia:$PID", 'sampler:self')
-    if ($counters -and !$counters.HasExited) { $rolePids += "external-counters:$($counters.Id)" }
-    $sampler = Start-Logged $dotnet (@($harness, 'sample', (Join-Path $folder 'processes.csv'), $sampleStop) + $rolePids) "$Name-sampler"
+    $resultFile = Join-Path $folder 'summary.json'
+    $generator = $null; $sampler = $null; $scenarioWindow = $null; $result = $null
     try {
+        $generator = Start-Logged $dotnet @($harness, 'load', $folder, $originPath, "$ProxyPort", $Name, "$Rate", "$Seconds", `
+            $runId, $abortName, (Format-Identity $identities.app), (Format-Identity $identities.runner)) $generatorRole
+        $windowFile = Join-Path $folder 'window.json'
+        $script:measurement = Wait-Observed 'generator clock window' {
+            if ($generator.HasExited) { throw "Generator exited with $($generator.ExitCode); see $generatorRole.stderr.log." }
+            if (Test-Path -LiteralPath $windowFile) { Get-Content -LiteralPath $windowFile -Raw | ConvertFrom-Json }
+        }
+        $scenarioWindow = $script:measurement
+        if ($scenarioWindow.frequency -ne $clockFrequency -or $scenarioWindow.runId -cne $runId -or
+            $scenarioWindow.pid -ne $generator.Id -or $scenarioWindow.appPid -ne $process.Id -or
+            (Convert-UtcTicks $scenarioWindow.processStartUtc) -ne $identities[$generatorRole].startUtcTicks -or
+            (Convert-UtcTicks $scenarioWindow.appProcessStartUtc) -ne $identities.app.startUtcTicks -or
+            $scenarioWindow.originPid -ne $originProcess.Id) {
+            throw "Generator window clock or identity mismatch in $Name."
+        }
+        $rolePids = @("app:$(Format-Identity $identities.app)", "origin:$(Format-Identity $identities.origin)",
+            "generator:$(Format-Identity $identities[$generatorRole])", "uia:$(Format-Identity $identities.runner)",
+            "watchdog:$(Format-Identity $identities.watchdog)", 'sampler:self')
+        if ($counters -and !$counters.HasExited) { $rolePids += "external-counters:$(Format-Identity $identities['external-counters'])" }
+        $sampler = Start-Logged $dotnet (@($harness, 'sample', (Join-Path $folder 'processes.csv'), $sampleStop) + $rolePids) $samplerRole
+        Write-Harness 'ScenarioStarted' @{ scenario = $Name; rate = $Rate; seconds = $Seconds; window = $scenarioWindow }
         Write-Host "$Name`: $Rate req/s for ${Seconds}s, generator PID $($generator.Id)"
-        Wait-Tick ($script:measurement.startTicks + [long]($clockFrequency * 0.5))
+        Wait-Tick ($scenarioWindow.startTicks + [long]($clockFrequency * 0.5))
         & $Interactions
-        if (!$generator.WaitForExit(($Seconds + 24) * 1000)) { throw "Generator did not finish $Name." }
-        if ($generator.ExitCode -ne 0) { throw "Generator failed in $Name; see $Name-generator.stderr.log." }
-        $result = Get-Content -LiteralPath (Join-Path $folder 'summary.json') -Raw | ConvertFrom-Json
-        $workloads.Add($result)
-        Write-Host "  $($result.started)/$($result.planned) started; $($result.validated) validated; $($result.clientErrors) client errors; $($result.originArrivals) origin arrivals."
-        if ($process.HasExited) { throw "WinUI exited during $Name with code $($process.ExitCode)." }
+        $drainDeadline = $scenarioWindow.endTicks + $clockFrequency * 24
+        while (!$generator.WaitForExit(100)) {
+            Assert-RunActive
+            if ($clock::GetTimestamp() -gt $drainDeadline) { throw "Generator did not finish $Name." }
+        }
+        Assert-RunActive
+        if ($generator.ExitCode -ne 0) { throw "Generator failed in $Name; see $generatorRole.stderr.log." }
+    } catch {
+        Signal-RunAbort $_.Exception.Message
+        throw
     } finally {
         $script:measurement = $null
+        if ($generator) {
+            Watch-Cleanup { Stop-Owned ($children | Where-Object role -eq $generatorRole) 15000 'give generator time to preserve partial raw data' }
+        }
         [IO.File]::WriteAllText($sampleStop, '')
-        if (!$sampler.WaitForExit(4000) -or $sampler.ExitCode -ne 0) { Write-Warning "Process sampler did not complete; see $Name-sampler.stderr.log." }
+        if ($sampler) {
+            Watch-Cleanup {
+                Stop-Owned ($children | Where-Object role -eq $samplerRole) 4000 'process sampler stop timeout'
+                if ($sampler.ExitCode -ne 0) { throw "Sampler failed in $Name; see $samplerRole.stderr.log." }
+            }
+        }
+        if (Test-Path -LiteralPath $resultFile) {
+            Watch-Cleanup {
+                $partial = Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json
+                $workloads.Add($partial)
+            }
+            if ($workloads.Count -gt 0 -and $workloads[$workloads.Count - 1].scenario -eq $Name) {
+                $result = $workloads[$workloads.Count - 1]
+            }
+        }
+        if ($scenarioWindow) { Watch-Cleanup { Save-ResourceSummary $folder $scenarioWindow ([bool]($result -and $result.validWindow)) } }
     }
-    Save-ResourceSummary $folder $scenarioWindow
-    $expectExactRetention = $Name -in @('A-100', 'B-500')
+    if (!$result -or !$result.validWindow -or $result.runId -cne $runId -or $result.planned -ne ($Rate * $Seconds)) {
+        throw "Missing or invalid generator summary for $Name."
+    }
+    Write-Host "  $($result.started)/$($result.planned) started; $($result.validated) validated; $($result.clientErrors) client errors; $($result.originArrivals) origin arrivals."
+    $exactRetention = if ($Name -in @('A-100', 'B-500', 'lab-proof', 'sustained')) { [Math]::Min([int]$result.started, $retentionLimit) }
     try {
         $drained = Wait-Observed 'idle capture and expected retained request count after load' {
             $counts = Get-WorkspaceCounts
-            if ($counts -and $counts.active -eq 0 -and (!$expectExactRetention -or $counts.retained -eq $result.started)) { $counts }
+            if ($counts -and $counts.active -eq 0 -and ($null -eq $exactRetention -or $counts.retained -eq $exactRetention)) { $counts }
         }
         $result | Add-Member -NotePropertyName 'uiAfterDrain' -NotePropertyValue $drained
     } catch {
-        $result | Add-Member -NotePropertyName 'uiAfterDrain' -NotePropertyValue (Get-WorkspaceCounts)
         $result | Add-Member -NotePropertyName 'uiAfterDrainIssue' -NotePropertyValue $_.Exception.Message
+        throw
+    }
+    Write-Harness 'ScenarioDrained' @{ scenario = $Name; started = $result.started; validated = $result.validated }
+}
+
+function Convert-UtcTicks([string]$Utc) {
+    [DateTimeOffset]::Parse($Utc, [Globalization.CultureInfo]::InvariantCulture).UtcDateTime.Ticks
+}
+
+function Enter-PortMutex([Threading.Mutex]$Mutex, [string]$BusyMessage) {
+    try { if (!$Mutex.WaitOne(0)) { throw $BusyMessage } }
+    catch [Threading.AbandonedMutexException] { } # The previous owner died; this thread acquired the mutex.
+}
+
+function Assert-LabEvidence($Evidence) {
+    if ($Evidence.runId -cne $runId -or $Evidence.appPid -ne $process.Id -or
+        (Convert-UtcTicks $Evidence.appProcessStartUtc) -ne $identities.app.startUtcTicks -or
+        $Evidence.port -ne $ProxyPort -or !$Evidence.listenerId) {
+        throw 'Lab watchdog evidence does not identify this run, original app and listener.'
+    }
+}
+
+function Invoke-LabWorkload {
+    [IO.File]::WriteAllText((Join-Path $out 'watch-lab-arm'), '')
+    $readyPath = Join-Path $out 'lab-watch-ready.json'
+    $ready = Wait-Observed 'matching lab heartbeat and OS listener owner' {
+        if (Test-Path -LiteralPath $readyPath) { Get-Content -LiteralPath $readyPath -Raw | ConvertFrom-Json }
+    } 22000
+    Assert-LabEvidence $ready
+    $summary.labWatchReady = $ready
+    $name = if ($ProveLab) { 'lab-proof' } else { 'sustained' }
+    $seconds = if ($ProveLab) { 25 } else { $SustainedMinutes * 60 }
+    $rounds = if ($ProveLab) { 1 } else { $SustainedMinutes }
+    Invoke-Scenario $name 100 $seconds {
+        for ($minute = 0; $minute -lt $rounds; $minute++) {
+            Wait-Tick ($script:measurement.startTicks + $clockFrequency * (5 + 60 * $minute))
+            Invoke-Measured 'sustained-domain' {
+                try { Measure-Domain ($authorities[$minute % $authorities.Count]) }
+                finally {
+                    Invoke-Name 'All'
+                    Wait-Observed 'All authorities selected' { Find-Name 'All authorities' } | Out-Null
+                }
+            }
+            Invoke-Measured 'sustained-filter' { Measure-Filters }
+            Invoke-Measured 'sustained-scroll' { Measure-Scroll }
+            Invoke-Measured 'sustained-selection' { Measure-Selection }
+            if (!$ProveLab -and !$Smoke -and !$SkipExport -and $retentionLimit -eq 100000 -and ($minute + 1) % 15 -eq 0) {
+                Invoke-Measured 'sustained-session-har' { Measure-Export ("sustained-{0:0000}.har" -f ($minute + 1)) }
+            }
+        }
+    }
+    [IO.File]::WriteAllText((Join-Path $out 'watch-lab-complete'), '')
+    $evidence = Wait-Observed 'complete lab watchdog evidence' {
+        $file = Join-Path $out 'lab-watch.json'
+        if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json }
+    }
+    Assert-LabEvidence $evidence
+    $window = Get-Content -LiteralPath (Join-Path (Join-Path $out $name) 'window.json') -Raw | ConvertFrom-Json
+    if ($evidence.listenerId -cne $ready.listenerId -or $evidence.firstCheckTicks -gt $window.startTicks -or
+        $evidence.lastCheckTicks -lt $window.endTicks -or $evidence.heartbeatObservations -lt 2) {
+        throw 'Lab heartbeat/listener evidence did not cover the complete original workload window.'
+    }
+    $summary.labVerification = $evidence
+}
+
+function Close-OwnedApp {
+    $entry = $children | Where-Object role -eq 'app'
+    $posted = $false; $requestedUtc = $null
+    if (!$process.HasExited) {
+        Write-Harness 'RunnerCloseRequested' @{ role = 'app'; identity = $entry.identity; reason = 'measurement cleanup' }
+        $process.Refresh()
+        $requestedUtc = [DateTime]::UtcNow
+        if (!$process.HasExited) { $posted = $process.CloseMainWindow() }
+        Write-Harness 'RunnerCloseResult' @{ role = 'app'; identity = $entry.identity; closePosted = $posted }
+    }
+    $grace = if ($posted) { 15000 } else { 0 }
+    Stop-Owned $entry $grace 'app did not exit after the runner window close'
+    $exitUtc = $process.ExitTime.ToUniversalTime()
+    $summary.appExitCode = $process.ExitCode
+    $summary.appExitUtc = $exitUtc.ToString('o')
+    $summary.appExit = if ($entry.forceKilled) { 'forced' } else { $process.ExitCode }
+    $summary.appExitKind = if ($entry.forceKilled) { 'runner-kill' } elseif ($posted -and $exitUtc -ge $requestedUtc) { 'runner-close' } else { 'unexpected' }
+    if ($workloadsVerified -and ($summary.appExitKind -ne 'runner-close' -or $summary.appExitCode -ne 0)) {
+        throw "Original app exit was $($summary.appExitKind) (code $($summary.appExitCode)); see $harnessJournal."
+    }
+}
+
+function Finish-OwnedProcesses {
+    # Drain traffic before allowing app/listener teardown. Watchdog remains active during drain.
+    foreach ($entry in $children) {
+        if ($entry.role -notin @('watchdog', 'app', 'origin', 'external-counters')) {
+            Watch-Cleanup { Stop-Owned $entry 15000 'run stopped before child finished' }
+        }
+    }
+    if ($watchdog) {
+        Watch-Cleanup {
+            if (!$process.HasExited -and !$originProcess.HasExited) {
+                [IO.File]::WriteAllText((Join-Path $out 'watch-stop'), '')
+            }
+            Stop-Owned ($children | Where-Object role -eq 'watchdog') 4000 'watchdog did not exit'
+            if ($workloadsVerified -and ($watchdog.ExitCode -ne 0 -or $abort.WaitOne(0))) {
+                throw 'Watchdog failed before clean app shutdown; see watchdog.jsonl.'
+            }
+        }
+    }
+    if ($process) { Watch-Cleanup { Close-OwnedApp } }
+    if ($counters) {
+        Watch-Cleanup {
+            $entry = $children | Where-Object role -eq 'external-counters'
+            Stop-Owned $entry 10000 'counter collector did not stop after app exit'
+            if ($entry.forceKilled) { $summary.externalCounters = 'forced stop; collector may not have flushed' }
+            elseif ($counters.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $out 'runtime-counters.csv'))) {
+                $summary.externalCounters = 'runtime-counters.csv; verify sample timestamps and counter names'
+            } else { $summary.externalCounters = "collector exited $($counters.ExitCode); see external-counters logs" }
+        }
     }
 }
 
@@ -443,19 +711,46 @@ function Stop-Listener {
 }
 
 function Invoke-CycleProbe([string]$Scenario, [int]$Sequence) {
+    Assert-RunActive
     $path = "/measure/$Scenario/$Sequence"
     $expected = '{"path":"' + $path + '","kind":"proxyguy-local-benchmark"}'
     $received = & curl.exe --fail --silent --show-error --max-time 8 --noproxy sentinel.invalid --proxy "http://127.0.0.1:$ProxyPort" "$($originInfo.Urls[0])$path"
-    if ($LASTEXITCODE -ne 0 -or ($received -join "`n") -cne $expected) { throw "Lifecycle transport/body failed for $path." }
+    $curlExit = $LASTEXITCODE
+    Assert-RunActive
+    if ($curlExit -ne 0 -or ($received -join "`n") -cne $expected) { throw "Lifecycle transport/body failed for $path." }
     return $path
 }
 
 try {
+    $identities.runner = Get-ProcessIdentity ([Diagnostics.Process]::GetCurrentProcess())
+    Write-Harness 'RunStarted' @{ runner = $identities.runner; port = $ProxyPort; retention = $retentionLimit }
+    $lease = [Threading.Mutex]::new($false, "Global\ProxyGuy.WindowsMeasure.Port.$ProxyPort")
+    Enter-PortMutex $lease "Another measurement run still owns port $ProxyPort (even if its app has exited)."
+    $leaseHeld = $true
+    $loadFence = [Threading.Mutex]::new($false, "Global\ProxyGuy.WindowsMeasure.Load.$ProxyPort")
+    try {
+        Enter-PortMutex $loadFence "A prior load generator is still draining port $ProxyPort."
+        $loadFence.ReleaseMutex()
+    } finally { $loadFence.Dispose() }
+    Write-Harness 'PortGuardAcquired' @{ port = $ProxyPort }
+    if (Get-Process ProxyGuy -ErrorAction SilentlyContinue) { throw 'Close existing ProxyGuy instances before measuring.' }
+    $systemLease = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ProxyGuy\system-proxy-lease.json'
+    if (Test-Path -LiteralPath $systemLease) { throw 'An existing Windows proxy lease was found. The benchmark will not touch it.' }
+    $bindProbe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $ProxyPort)
+    try { $bindProbe.ExclusiveAddressUse = $true; $bindProbe.Start() }
+    catch { throw "Proxy port $ProxyPort is unavailable before launch: $($_.Exception.Message)" }
+    finally { $bindProbe.Stop() }
+    $abort = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $abortName)
+    & $dotnet build (Join-Path $PSScriptRoot 'WindowsLoad\WindowsLoad.csproj') -c Release -o $harnessOutput *> (Join-Path $out 'harness-build.log')
+    if ($LASTEXITCODE -ne 0) { throw "Benchmark harness build failed; see $out\harness-build.log." }
     $originPath = Join-Path $out 'origin.json'
     $originProcess = Start-Logged $dotnet @($harness, 'origin', $out) 'origin'
     $originInfo = Wait-Observed 'controlled loopback origin' {
         if ($originProcess.HasExited) { throw 'Origin exited early; see origin.stderr.log.' }
         if (Test-Path -LiteralPath $originPath) { Get-Content -LiteralPath $originPath -Raw | ConvertFrom-Json }
+    }
+    if ($originInfo.pid -ne $originProcess.Id -or (Convert-UtcTicks $originInfo.processStartUtc) -ne $identities.origin.startUtcTicks) {
+        throw 'Origin identity did not match the process the runner launched.'
     }
     $summary.origin = $originInfo
     $launch = New-Object System.Diagnostics.ProcessStartInfo($App)
@@ -463,8 +758,26 @@ try {
     $launch.UseShellExecute = $false
     $launch.EnvironmentVariables['PROXYGUY_VALIDATION_DIR'] = $profileDirectory
     $launch.EnvironmentVariables['PROXYGUY_METRICS_PATH'] = $metrics
+    $launch.EnvironmentVariables['PROXYGUY_RUN_ID'] = $runId
+    $launch.EnvironmentVariables['PROXYGUY_LIFECYCLE_PATH'] = $lifecycleLog
     $process = [System.Diagnostics.Process]::Start($launch)
+    Add-OwnedProcess 'app' $process
     $summary.appPid = $process.Id
+    $summary.appProcessStartUtc = $identities.app.processStartUtc
+    $watchdog = Start-Logged $dotnet @($harness, 'watch', $out, $runId, $abortName, "$ProxyPort",
+        (Format-Identity $identities.app), (Format-Identity $identities.runner), (Format-Identity $identities.origin)) 'watchdog'
+    $watchReady = Wait-Observed 'watchdog attached to original processes' {
+        $file = Join-Path $out 'watch-ready.json'
+        if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json }
+    }
+    if ($watchReady.runId -cne $runId -or $watchReady.port -ne $ProxyPort) { throw 'Watchdog run/port mismatch.' }
+    foreach ($role in 'app', 'runner', 'origin', 'watchdog') {
+        if ($watchReady.$role.pid -ne $identities[$role].pid -or
+            (Convert-UtcTicks $watchReady.$role.processStartUtc) -ne $identities[$role].startUtcTicks) {
+            throw "Watchdog did not attach to the original $role process."
+        }
+    }
+    $summary.watchdog = $watchReady
     $handle = Wait-Observed 'real WinUI window' {
         $process.Refresh()
         if ($process.HasExited) { throw "App exited early ($($process.ExitCode))." }
@@ -558,15 +871,9 @@ try {
         }
     }
 
-    if ($SustainedMinutes -gt 0) {
+    if ($labRequested) {
         if ($workloads.Count -gt 0) { Clear-Traffic }
-        Invoke-Scenario 'sustained' 100 ($SustainedMinutes * 60) {
-            for ($minute = 0; $minute -lt $SustainedMinutes; $minute++) {
-                Wait-Tick ($script:measurement.startTicks + $clockFrequency * (5 + 60 * $minute))
-                Invoke-Measured 'sustained-scroll' { Measure-Scroll }
-                Invoke-Measured 'sustained-selection' { Measure-Selection }
-            }
-        }
+        Invoke-LabWorkload
     }
 
     if ($Cycles -gt 0) {
@@ -594,7 +901,7 @@ try {
             Wait-Observed 'cycle rows cleared' { !(Find-Name $before) -and !(Find-Name $after) } | Out-Null
             Stop-Listener
             $summary.cyclesVerified = $cycle
-            $row = @{ cycle = $cycle; startTicks = $cycleStart; endTicks = $clock::GetTimestamp(); frequency = $clockFrequency; beforeClear = $rows }
+            $row = @{ runId = $runId; cycle = $cycle; startTicks = $cycleStart; endTicks = $clock::GetTimestamp(); frequency = $clockFrequency; beforeClear = $rows }
             [IO.File]::AppendAllText((Join-Path $out 'cycles.jsonl'), (($row | ConvertTo-Json -Compress) + "`r`n"), $utf8)
         }
     }
@@ -603,36 +910,60 @@ try {
         $har = Get-Content -Raw -LiteralPath (Join-Path $out 'during-capture.har') | ConvertFrom-Json
         $summary.exportEntries = @($har.log.entries).Count
     }
+    if ($Scenario -in @('All','A') -and !$Smoke -and !$SkipExport -and !$summary.exportEntries) {
+        throw 'No HAR entries were verified from the capture-under-load export.'
+    }
     $failures = @($workloads | Where-Object {
-        $_.unsent -ne 0 -or $_.clientErrors -ne 0 -or $_.originArrivals -ne $_.started -or
-        (-not $_.uiAfterDrain -or $_.uiAfterDrain.active -ne 0) -or
-        ($_.scenario -in @('A-100', 'B-500') -and $_.uiAfterDrain.retained -ne $_.started)
+        !$_.validWindow -or $_.unsent -ne 0 -or $_.clientErrors -ne 0 -or $_.validated -ne $_.started -or
+        $_.originArrivals -ne $_.started -or (-not $_.uiAfterDrain -or $_.uiAfterDrain.active -ne 0)
     })
     if ($failures.Count) { throw "Load was incomplete or inconsistent in: $($failures.scenario -join ', '). See exact summaries at $out." }
     $unverifiedActions = @($actionStates.Keys | Where-Object { $_ -ne 'observed' })
     if ($unverifiedActions.Count) { throw "UI interactions unverified ($($unverifiedActions -join ', ')); see $uiLog." }
+    Assert-RunActive
+    $workloadsVerified = $true
 } catch {
     $summary.error = $_.Exception.Message
+    Signal-RunAbort $summary.error
     throw
 } finally {
-    if ($process -and !$process.HasExited) {
-        $null = $process.CloseMainWindow()
-        if (!$process.WaitForExit(15000)) { $process.Kill(); $summary.appExit = 'forced' }
-        else { $summary.appExit = $process.ExitCode }
-    } elseif ($process) { $summary.appExit = $process.ExitCode }
-    if ($counters) {
-        if (!$counters.WaitForExit(10000)) { $counters.Kill(); $summary.externalCounters = 'forced stop; collector may not have flushed' }
-        elseif ($counters.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $out 'runtime-counters.csv'))) {
-            $summary.externalCounters = 'runtime-counters.csv; verify sample timestamps and counter names'
-        } else { $summary.externalCounters = "collector exited $($counters.ExitCode); see external-counters logs" }
+    try {
+        if (!$workloadsVerified) {
+            if (!$summary.error) { $summary.error = 'Run interrupted before workload verification.' }
+            Watch-Cleanup { Signal-RunAbort $summary.error }
+        }
+        Finish-OwnedProcesses
+        foreach ($entry in $children) {
+            Watch-Cleanup { Stop-Owned $entry 0 'run cleanup' }
+            if (!$entry.process.HasExited) {
+                # Do not relinquish the port while an owned process might still be using it.
+                Write-Warning "Waiting for owned $($entry.role) PID $($entry.process.Id) before releasing the port."
+                $entry.process.WaitForExit()
+                Watch-Cleanup { Record-OwnedExit $entry }
+            }
+        }
+        $cache = Join-Path $profileDirectory 'cache\proxyguy-body-sessions'
+        if (Test-Path -LiteralPath $cache) {
+            Watch-Cleanup { $summary.bodyCacheFilesAfterExit = @(Get-ChildItem -LiteralPath $cache -File -Force -Recurse).Count }
+        }
+        if (Test-Path -LiteralPath $metrics) { $summary.inAppMetrics = 'app-metrics.jsonl' }
+        if (Test-Path -LiteralPath $lifecycleLog) { $summary.appLifecycle = 'app-lifecycle.jsonl' }
+        if ($workloadsVerified -and $cleanupErrors.Count -eq 0) { $summary.status = 'completed' }
+        elseif (!$summary.error) { $summary.error = $cleanupErrors -join '; ' }
+        $summary.utcFinished = [DateTime]::UtcNow.ToString('o')
+        try { Write-Harness 'RunFinished' @{ status = $summary.status; error = $summary.error } }
+        catch { $summary.status = 'invalid'; $summary.error = $_.Exception.Message }
+        $summary | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $out 'run.json') -Encoding UTF8
+        Write-Host "Measurement $($summary.status): $out"
+        if ($workloadsVerified -and $summary.status -ne 'completed') { throw $summary.error }
+    } finally {
+        foreach ($entry in $children) {
+            # Keep the original handles available through every termination and exit observation.
+            if (!$entry.process.HasExited) { $entry.process.WaitForExit() }
+            $entry.process.Dispose()
+        }
+        if ($abort) { $abort.Dispose() }
+        if ($leaseHeld) { $lease.ReleaseMutex() }
+        if ($lease) { $lease.Dispose() }
     }
-    foreach ($child in $children) { if (!$child.HasExited) { $child.Kill() }; $child.Dispose() }
-    $cache = Join-Path $profileDirectory 'cache\proxyguy-body-sessions'
-    if (Test-Path -LiteralPath $cache) {
-        $summary.bodyCacheFilesAfterExit = @(Get-ChildItem -LiteralPath $cache -File -Force -Recurse).Count
-    }
-    if (Test-Path -LiteralPath $metrics) { $summary.inAppMetrics = 'app-metrics.jsonl' }
-    $summary.utcFinished = [DateTime]::UtcNow.ToString('o')
-    $summary | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $out 'run.json') -Encoding UTF8
-    Write-Host "Measurement artifacts: $out"
 }
