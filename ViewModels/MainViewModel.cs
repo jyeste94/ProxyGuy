@@ -612,8 +612,7 @@ public partial class MainViewModel : ObservableObject
                             replacement = all ? change.Changed : matches.ToArray();
                             measure?.Elapsed(WorkspaceMeasure.FilterProjection, phase);
                             if (measure != null) phase = Stopwatch.GetTimestamp();
-                            if (activeOrder.Column != "ID" || !IsIdOrdered(replacement, activeOrder.Descending))
-                                Array.Sort(replacement, activeOrder);
+                            activeOrder.SortProjection(replacement);
                             measure?.Elapsed(WorkspaceMeasure.FilterOrder, phase);
                             if (activeOrder.Column != "ID")
                             {
@@ -682,14 +681,6 @@ public partial class MainViewModel : ObservableObject
             CrashLogger.Log("Traffic projection", ex);
             MainThread.BeginInvokeOnMainThread(() => Notice = "Traffic display stopped updating. See diagnostics.");
         }
-    }
-
-    private static bool IsIdOrdered(RequestInfo[] rows, bool descending)
-    {
-        for (var i = 1; i < rows.Length; i++)
-            if (descending ? rows[i - 1].Sequence < rows[i].Sequence : rows[i - 1].Sequence > rows[i].Sequence)
-                return false;
-        return true;
     }
 
     private long _lastProjectedId;

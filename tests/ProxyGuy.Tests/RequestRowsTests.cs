@@ -79,6 +79,25 @@ public sealed class RequestRowsTests
         rows.Release(realized);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SortingRollingAndSparseSnapshotsRetainsTheSameExchanges(bool descending)
+    {
+        foreach (var input in new[]
+        {
+            new long[] { 9, 7, 6, 5, 8, 4 },
+            new long[] { 88, 6, 144, 3, 313, 27 },
+            new long[] { 9, 6, 5, 5, 7, 4 }
+        })
+        {
+            var rows = input.Select(id => Make(id)).ToArray();
+            var expected = descending ? input.OrderDescending() : input.Order();
+            new TrafficOrder("ID", descending).SortProjection(rows);
+            Assert.Equal(expected, rows.Select(row => row.Sequence));
+        }
+    }
+
     [Fact]
     public void ChangingSortFieldMovesOnlyWhenItMustAndKeepsTheStableModel()
     {

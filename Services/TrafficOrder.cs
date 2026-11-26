@@ -2,6 +2,53 @@ namespace ProxyGuy.Services;
 
 internal readonly record struct TrafficOrder(string Column, bool Descending) : IComparer<RequestInfo>
 {
+    internal void SortProjection(RequestInfo[] rows)
+    {
+        if (rows.Length < 2) return;
+        if (Column != "ID")
+        {
+            Array.Sort(rows, this);
+            return;
+        }
+
+        var previous = rows[0].Sequence;
+        var min = previous;
+        var max = previous;
+        var ordered = true;
+        for (var i = 1; i < rows.Length; i++)
+        {
+            var id = rows[i].Sequence;
+            ordered &= Descending ? previous >= id : previous <= id;
+            min = Math.Min(min, id);
+            max = Math.Max(max, id);
+            previous = id;
+        }
+        if (ordered) return;
+
+        // A full rolling ledger reuses dictionary slots, so even contiguous IDs
+        // are not always enumerated in order. Restore dense snapshots in place.
+        if (unchecked((ulong)max - (ulong)min) == (ulong)(rows.Length - 1))
+        {
+            for (var index = 0; index < rows.Length; index++)
+            {
+                while (true)
+                {
+                    var id = rows[index].Sequence;
+                    var target = (int)(Descending ? max - id : id - min);
+                    if (target == index) break;
+                    if (rows[target].Sequence == id) goto Sparse; // The ledger normally guarantees uniqueness.
+                    (rows[index], rows[target]) = (rows[target], rows[index]);
+                }
+            }
+            return;
+        }
+
+    Sparse:
+        Array.Sort(rows, Descending
+            ? static (left, right) => right.Sequence.CompareTo(left.Sequence)
+            : static (left, right) => left.Sequence.CompareTo(right.Sequence));
+    }
+
     public int Compare(RequestInfo? a, RequestInfo? b)
     {
         if (ReferenceEquals(a, b)) return 0;
