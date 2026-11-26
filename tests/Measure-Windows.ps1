@@ -160,6 +160,7 @@ function Wait-Tick([long]$Tick) {
 }
 
 function Invoke-Measured([string]$Name, [scriptblock]$Action) {
+    if ($process.HasExited) { throw "WinUI exited during $($script:measurement.scenario) with code $($process.ExitCode)." }
     $start = $clock::GetTimestamp()
     $utc = [DateTime]::UtcNow.ToString('o')
     $state = 'not-run-window-ended'; $detail = $null
@@ -407,6 +408,7 @@ function Invoke-Scenario([string]$Name, [int]$Rate, [int]$Seconds, [scriptblock]
         $result = Get-Content -LiteralPath (Join-Path $folder 'summary.json') -Raw | ConvertFrom-Json
         $workloads.Add($result)
         Write-Host "  $($result.started)/$($result.planned) started; $($result.validated) validated; $($result.clientErrors) client errors; $($result.originArrivals) origin arrivals."
+        if ($process.HasExited) { throw "WinUI exited during $Name with code $($process.ExitCode)." }
     } finally {
         $script:measurement = $null
         [IO.File]::WriteAllText($sampleStop, '')
