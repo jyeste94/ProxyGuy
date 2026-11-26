@@ -247,6 +247,7 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
     internal void Scroll(int index, bool end)
     {
         if (_rows is not { } rows || (uint)index >= (uint)rows.Count) return;
+        _anchor = null;
         _lastProgrammatic = Stopwatch.GetTimestamp();
         if (end && _scroll is { } scroll && index == rows.Count - 1)
             scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
@@ -283,7 +284,13 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
             _anchor = null;
             if (pending is not { } anchor || anchor.Input != _lastUserInput || _rows is not { } rows || _scroll is not { } scroll) return;
             var index = rows.AnchorIndex(anchor.Id, anchor.Index);
-            if (index < 0 || PlatformView.ItemsPanelRoot is not Controls.ItemsStackPanel panel || index == panel.FirstVisibleIndex) return;
+            if (index < 0 || PlatformView.ItemsPanelRoot is not Controls.ItemsStackPanel panel) return;
+            var current = panel.FirstVisibleIndex;
+            if (current == index) return;
+            // KeepItemsInView may retain either the old numeric position or the old ID during
+            // incremental layout. Movement outside that interval (including UIA scrolling) wins.
+            if (anchor.Reset == rows.ResetVersion && current >= 0 &&
+                (current < Math.Min(anchor.Index, index) || current > Math.Max(anchor.Index, index))) return;
             _lastProgrammatic = Stopwatch.GetTimestamp();
             if (PlatformView.ContainerFromIndex(index) is Native.FrameworkElement realized)
             {
