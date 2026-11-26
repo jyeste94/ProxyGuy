@@ -1,8 +1,7 @@
-using System;
-using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Storage;
 using ProxyGuy.Services;
 
 namespace ProxyGuy.ViewModels;
@@ -16,43 +15,67 @@ public partial class PhpIntegrationViewModel : ObservableObject
     {
         try
         {
-            var result = await FilePicker.Default.PickAsync(new PickOptions
-            {
-                PickerTitle = "Select php.ini file",
-                FileTypes = null // All files, or specific if platform allows custom type for .ini
-            });
-
-            if (result != null)
-            {
-                if (!result.FileName.Equals("php.ini", StringComparison.OrdinalIgnoreCase))
-                {
-                    await ShowAlert("Archivo no valido", "Selecciona un archivo php.ini.");
-                    return;
-                }
-
-                if (!Manager.PhpIniPaths.Contains(result.FullPath))
-                {
-                    Manager.PhpIniPaths.Add(result.FullPath);
-                    // If proxy is already running, we might want to patch it immediately? 
-                    // Or wait for restart. For safety, let's just add it.
-                    // User usually sets this up before debugging.
-                }
-            }
+            var result = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Select PHP configuration (.ini)" });
+            if (result is not null && !Manager.AddPath(result.FullPath))
+                await ShowAlert("PHP integration", "Select a local PHP .ini file.");
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            CrashLogger.Log("PhpIntegrationViewModel.AddPath", ex);
-            await ShowAlert("Error", $"No se pudo agregar la ruta: {ex.Message}");
+            await ShowAlert("PHP integration", "Could not select a local configuration file.");
         }
     }
 
     [RelayCommand]
+    private async Task DetectPath()
+    {
+        var page = Application.Current?.MainPage;
+        if (page is null) return;
+        try
+        {
+            var candidates = PhpIntegrationManager.DetectPaths()
+                .Except(Manager.PhpIniPaths, PhpIniLease.PathComparer).ToArray();
+            if (candidates.Length == 0)
+            {
+                await ShowAlert("PHP integration", "No new php.ini was found using PHPRC or PATH. Select your server's configuration manually.");
+                return;
+            }
+            var selected = await page.DisplayActionSheet("Select a detected PHP configuration", "Cancel", null, candidates);
+            if (selected is not null && candidates.Contains(selected, PhpIniLease.PathComparer))
+                Manager.AddPath(selected);
+        }
+        catch (Exception ex) when (PhpIniLease.IsFileFailure(ex))
+        {
+            await ShowAlert("PHP integration", "Could not inspect PHPRC or PATH. Select the configuration manually.");
+        }
+    }
+
+    [RelayCommand]
+    private async Task SelectDefaultCaBundle()
+    {
+        try
+        {
+            var result = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Select PHP's existing CA bundle (PEM)" });
+            if (result is null) return;
+            if (!PhpIniLease.IsLocalPath(result.FullPath))
+            {
+                await ShowAlert("PHP integration", "Select a local CA bundle that PHP already trusts.");
+                return;
+            }
+            Manager.DefaultCaBundlePath = Path.GetFullPath(result.FullPath);
+        }
+        catch (Exception)
+        {
+            await ShowAlert("PHP integration", "Could not select a local CA bundle.");
+        }
+    }
+
+    [RelayCommand]
+    private void ClearDefaultCaBundle() => Manager.DefaultCaBundlePath = null;
+
+    [RelayCommand]
     private void RemovePath(string path)
     {
-        if (Manager.PhpIniPaths.Contains(path))
-        {
-            Manager.PhpIniPaths.Remove(path);
-        }
+        Manager.PhpIniPaths.Remove(path);
     }
 
     private static Task ShowAlert(string title, string message)

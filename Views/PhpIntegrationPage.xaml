@@ -4,30 +4,41 @@
              xmlns:vm="clr-namespace:ProxyGuy.ViewModels"
              x:Class="ProxyGuy.Views.PhpIntegrationPage"
              Title="PHP Integration">
-    
+
     <ContentPage.BindingContext>
         <vm:PhpIntegrationViewModel />
     </ContentPage.BindingContext>
-    
-    <Grid RowDefinitions="Auto, *, Auto" Padding="20" RowSpacing="15">
-        
-        <!-- Header -->
+
+    <Grid RowDefinitions="Auto, *, Auto" Padding="20" RowSpacing="14">
         <VerticalStackLayout Spacing="10">
-            <Label Text="PHP Integration (WAMP)" Style="{StaticResource HeadlineLabelStyle}" />
-            <Label Text="Add your php.ini paths below. ProxyGuy will automatically configure them to trust the SSL Certificate when the proxy starts."
+            <Label Text="PHP Integration" Style="{StaticResource HeadlineLabelStyle}" />
+            <Grid ColumnDefinitions="*, Auto">
+                <Label Text="Add the ProxyGuy certificate to selected PHP configurations on proxy start"
+                       VerticalOptions="Center" Style="{StaticResource BodyLabelStyle}" />
+                <Switch Grid.Column="1" IsToggled="{Binding Manager.IsEnabled}"
+                        SemanticProperties.Description="Enable PHP integration on next proxy start" />
+            </Grid>
+            <Label Text="Existing cURL and OpenSSL CA files are kept in their respective temporary bundles. If either setting is unset, choose the PEM bundle PHP already uses. Native system trust cannot be copied automatically."
                    Style="{StaticResource BodyLabelStyle}" />
+            <Grid ColumnDefinitions="Auto, *, Auto" ColumnSpacing="8">
+                <Button Text="Select baseline PEM" Command="{Binding SelectDefaultCaBundleCommand}"
+                        Style="{StaticResource GhostButtonStyle}" />
+                <Label Grid.Column="1" Text="{Binding Manager.DefaultCaBundlePath, TargetNullValue='None selected'}"
+                       LineBreakMode="MiddleTruncation" VerticalOptions="Center" TextColor="{StaticResource TextSecondaryColor}" />
+                <Button Grid.Column="2" Text="Clear" Command="{Binding ClearDefaultCaBundleCommand}"
+                        Style="{StaticResource GhostButtonStyle}" />
+            </Grid>
             <Border Style="{StaticResource WarningBannerStyle}">
-                <Label Text="IMPORTANT: Restart WAMP/Apache after adding paths or changing proxy state."
-                       TextColor="{StaticResource WarningTextColor}"
-                       FontAttributes="Bold" />
+                <Label Text="Changes apply on the next proxy start. Restart your PHP service after starting or stopping the proxy. CLI and web servers may use different configurations."
+                       TextColor="{StaticResource WarningTextColor}" />
             </Border>
         </VerticalStackLayout>
-        
+
         <!-- List -->
         <Border Grid.Row="1" Style="{StaticResource PanelBorderStyle}" Padding="14">
             <CollectionView ItemsSource="{Binding Manager.PhpIniPaths}">
                 <CollectionView.EmptyView>
-                    <Label Text="No paths added. Click 'Add php.ini' to start."
+                    <Label Text="No configurations selected."
                            HorizontalOptions="Center" VerticalOptions="Center" TextColor="{StaticResource TextSecondaryColor}" />
                 </CollectionView.EmptyView>
                 <CollectionView.ItemTemplate>
@@ -45,12 +56,17 @@
                 </CollectionView.ItemTemplate>
             </CollectionView>
         </Border>
-        
-        <!-- Add Button -->
-        <Button Grid.Row="2" Text="+ Add php.ini File" 
-                Command="{Binding AddPathCommand}" 
-                Style="{StaticResource PrimaryButtonStyle}"
-                HeightRequest="50" />
-        
+
+        <VerticalStackLayout Grid.Row="2" Spacing="8">
+            <Grid ColumnDefinitions="*, *" ColumnSpacing="8">
+                <Button Text="Add PHP .ini" Command="{Binding AddPathCommand}"
+                        Style="{StaticResource PrimaryButtonStyle}" />
+                <Button Grid.Column="1" Text="Detect via PHPRC / PATH" Command="{Binding DetectPathCommand}"
+                        Style="{StaticResource GhostButtonStyle}" />
+            </Grid>
+            <ScrollView MaximumHeightRequest="110">
+                <Label Text="{Binding Manager.Status}" Style="{StaticResource BodyLabelStyle}" />
+            </ScrollView>
+        </VerticalStackLayout>
     </Grid>
 </ContentPage>
