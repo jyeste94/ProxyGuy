@@ -8,7 +8,9 @@ param(
     [ValidateSet('All','A','B','C','None')][string]$Scenario = 'All',
     [switch]$Smoke,
     [switch]$ProveLab,
+    [switch]$ProveHar,
     [switch]$ScrollAtCapacity,
+    [switch]$VerifyScrollAnchor,
     [switch]$FilterAt100k,
     [switch]$SkipExport,
     [ValidateRange(0, 1440)][int]$SustainedMinutes = 0,
@@ -20,24 +22,26 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::UserInteractive) {
     throw 'UI Automation requires Windows PowerShell 5.1 and an interactive Windows desktop.'
 }
-if ($ProveLab -and ($SustainedMinutes -gt 0 -or $ScrollAtCapacity -or $FilterAt100k -or $Cycles -gt 0 -or
-        ($PSBoundParameters.ContainsKey('Scenario') -and $Scenario -ne 'None'))) {
-    throw '-ProveLab is a standalone short check of the lab heartbeat/listener and capture under load.'
+if (($ProveLab -or $ProveHar) -and ($SustainedMinutes -gt 0 -or $ScrollAtCapacity -or $FilterAt100k -or $Cycles -gt 0 -or
+        ($PSBoundParameters.ContainsKey('Scenario') -and $Scenario -ne 'None') -or ($ProveLab -and $ProveHar))) {
+    throw '-ProveLab and -ProveHar are separate standalone checks.'
 }
-if ($ProveLab -or ($SustainedMinutes -gt 0 -and !$PSBoundParameters.ContainsKey('Scenario'))) { $Scenario = 'None' }
+if ($ProveHar -and $SkipExport) { throw '-ProveHar requires the native picker.' }
+if ($ProveLab -or $ProveHar -or ($SustainedMinutes -gt 0 -and !$PSBoundParameters.ContainsKey('Scenario'))) { $Scenario = 'None' }
 if (!$Smoke -and $SustainedMinutes -gt 0 -and $SustainedMinutes -lt 30) {
     throw 'Use at least 30 sustained minutes outside smoke mode.'
 }
 if ($ScrollAtCapacity -and $FilterAt100k) {
     throw 'Run the 50,000-row scroll and 100,000-row filter in separate runs so each has its own retention policy.'
 }
+if ($VerifyScrollAnchor -and !$ScrollAtCapacity) { throw '-VerifyScrollAnchor requires -ScrollAtCapacity.' }
 $capacityModeLimit = if ($ScrollAtCapacity) { 50000 } elseif ($FilterAt100k) { 100000 }
 if ($RetentionLimit -and $capacityModeLimit -and $RetentionLimit -ne $capacityModeLimit) {
     throw 'RetentionLimit must match the selected scroll or filter capacity.'
 }
 $retentionLimit = if ($RetentionLimit) { $RetentionLimit } elseif ($capacityModeLimit) { $capacityModeLimit } else { 50000 }
-if ($Scenario -eq 'None' -and !$ProveLab -and !$SustainedMinutes -and !$Cycles -and !$capacityModeLimit) {
-    throw '-Scenario None requires another workload, -ProveLab or -Cycles.'
+if ($Scenario -eq 'None' -and !$ProveLab -and !$ProveHar -and !$SustainedMinutes -and !$Cycles -and !$capacityModeLimit) {
+    throw '-Scenario None requires another workload, -ProveLab, -ProveHar or -Cycles.'
 }
 $App = (Resolve-Path -LiteralPath $App).Path
 $marker = Join-Path (Split-Path -Parent $App) 'ProxyGuy.Validation'
@@ -107,8 +111,9 @@ $summary = [ordered]@{
     processor = $env:PROCESSOR_IDENTIFIER; powershell = $PSVersionTable.PSVersion.ToString(); qpcFrequency = $clockFrequency
     timeZone = [TimeZoneInfo]::Local.Id; utcOffset = [DateTimeOffset]::Now.Offset.ToString()
     scrollAtCapacity = [bool]$ScrollAtCapacity; filterAt100k = [bool]$FilterAt100k; retainedLimit = $retentionLimit
+    verifyScrollAnchor = [bool]$VerifyScrollAnchor
     sustainedMinutes = $SustainedMinutes; labVerificationRequested = $labRequested
-    exportRequested = !$Smoke -and !$SkipExport -and ($Scenario -in @('All','A') -or ($SustainedMinutes -gt 0 -and $retentionLimit -eq 100000))
+    exportRequested = $ProveHar -or (!$Smoke -and !$SkipExport -and ($Scenario -in @('All','A') -or ($SustainedMinutes -gt 0 -and $retentionLimit -eq 100000)))
     cyclesRequested = $Cycles; cyclesVerified = 0; externalCounters = 'not installed'; inAppMetrics = 'not observed'
     frameTimes = 'not measured by this harness'; workloads = $workloads; actionStates = $actionStates
     processIdentities = $identities; harnessJournal = 'harness-journal.jsonl'; watchdogJournal = 'watchdog.jsonl'
@@ -349,24 +354,55 @@ function Measure-Selection {
     }
 }
 
-function Measure-Scroll {
-    $row = Wait-Observed 'realized request row' { Get-MeasuredRows | Select-Object -First 1 }
-    $beforePath = $row.Current.Name
+function Get-TrafficScroll($row) {
     $pattern = $null
     while ($row) {
         if ($row.TryGetCurrentPattern($scroll, [ref]$pattern) -and $pattern.Current.VerticallyScrollable) { break }
         $row = $raw.GetParent($row)
     }
     if (!$row) { throw 'The request table does not expose a vertically scrollable UIA ScrollPattern.' }
+    return $pattern
+}
+
+function Measure-Scroll {
+    $row = Wait-Observed 'realized request row' { Get-MeasuredRows | Select-Object -First 1 }
+    $beforePath = $row.Current.Name
+    $pattern = Get-TrafficScroll $row
     $before = $pattern.Current.VerticalScrollPercent
     $amount = if ($before -gt 90) { [System.Windows.Automation.ScrollAmount]::LargeDecrement } else { [System.Windows.Automation.ScrollAmount]::LargeIncrement }
     $pattern.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount, $amount)
-    $afterPath = (Wait-Observed 'vertical position and first realized row changed' {
-        if ($pattern.Current.VerticalScrollPercent -eq $before) { return }
+    $after = Wait-Observed 'vertical position and first realized row changed' {
         $current = Get-MeasuredRows | Select-Object -First 1
-        if ($current -and $current.Current.Name -ne $beforePath) { $current }
-    }).Current.Name
-    return @{ before = $before; after = $pattern.Current.VerticalScrollPercent; beforePath = $beforePath; afterPath = $afterPath }
+        if (!$current) { return }
+        $position = $pattern.Current.VerticalScrollPercent
+        $path = $current.Current.Name
+        if ($position -ne $before -and $path -cne $beforePath) { @{ percent = $position; path = $path } }
+    }
+    return @{ before = $before; after = $after.percent; beforePath = $beforePath; afterPath = $after.path }
+}
+
+function Measure-Anchor([double]$Percent) {
+    $row = Wait-Observed 'realized request row before anchor check' { Get-MeasuredRows | Select-Object -First 1 }
+    $previous = $row.Current.Name
+    $pattern = Get-TrafficScroll $row
+    $pattern.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $Percent)
+    $row = Wait-Observed 'scrollbar seek changed position and first row' {
+        if ([Math]::Abs($pattern.Current.VerticalScrollPercent - $Percent) -gt 2) { return }
+        $row = Get-MeasuredRows | Select-Object -First 1
+        if ($row -and $row.Current.Name -ne $previous) { $row }
+    }
+    $path = $row.Current.Name
+    $top = $row.Current.BoundingRectangle.Top
+    $evicted = (Get-WorkspaceCounts).evicted
+    $after = Wait-Observed '50 new evictions with the same first visible row and position' {
+        $counts = Get-WorkspaceCounts
+        if (!$counts -or $counts.evicted -lt ($evicted + 50)) { return }
+        $first = Get-MeasuredRows | Select-Object -First 1
+        if ($first -and $first.Current.Name -ceq $path -and [Math]::Abs($first.Current.BoundingRectangle.Top - $top) -le 3) {
+            return $counts
+        }
+    }
+    return @{ retained = $after.retained; path = $path; top = $top; evictionsDuringHold = $after.evicted - $evicted }
 }
 
 function Find-DialogButton($Dialog, [bool]$Confirm) {
@@ -380,7 +416,7 @@ function Find-DialogButton($Dialog, [bool]$Confirm) {
     if ($button -and $button.TryGetCurrentPattern($invoke, [ref]$pattern)) { return $button }
 }
 
-function Find-OwnedSaveDialog {
+function Get-OwnedWindows {
     $windows = $a::RootElement.FindAll($scope::Children, [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($candidate in $windows) {
         $handle = [IntPtr]$candidate.Current.NativeWindowHandle
@@ -389,15 +425,28 @@ function Find-OwnedSaveDialog {
         while (!$owned -and ($handle = [ProxyGuyMeasureWindows]::GetWindow($handle, 4)) -ne [IntPtr]::Zero) {
             $owned = $handle -eq $script:workspaceHandle
         }
-        if ($owned -and (Get-SaveFileName $candidate) -and (Find-DialogButton $candidate $true)) { return $candidate }
+        if ($owned) { $candidate }
+    }
+}
+
+function Find-OwnedSaveDialog {
+    foreach ($candidate in Get-OwnedWindows) {
+        if ((Get-SaveFileName $candidate) -and (Find-DialogButton $candidate $true)) { return $candidate }
     }
 }
 
 function Get-SaveFileName($Dialog) {
-    $field = Find-By $Dialog ($a::AutomationIdProperty) 'FileNameControlHost'
-    if (!$field) { $field = Find-By $Dialog ($a::AutomationIdProperty) '1001' }
-    if (!$field) { $field = Find-By $Dialog ($a::NameProperty) 'File name:' }
-    if (!$field) { $field = Find-By $Dialog ($a::NameProperty) 'Nombre de archivo:' }
+    $field = $null
+    foreach ($id in 'FileNameControlHost', '1148', '1001') {
+        $field = Find-By $Dialog ($a::AutomationIdProperty) $id
+        if ($field) { break }
+    }
+    if (!$field) {
+        foreach ($label in 'File name:', 'File name', 'Nombre de archivo:', 'Nombre de archivo') {
+            $field = Find-By $Dialog ($a::NameProperty) $label
+            if ($field) { break }
+        }
+    }
     if (!$field) { return }
     $pattern = $null
     if ($field.TryGetCurrentPattern($value, [ref]$pattern)) { return $field }
@@ -419,6 +468,13 @@ function Measure-Export([string]$FileName = 'during-capture.har') {
             if ($entry.Length -gt 0 -and (Find-Name 'Session HAR').Current.IsEnabled) { $entry }
         } 8000 | Out-Null
         return @{ artifact = $path; bytes = (Get-Item -LiteralPath $path).Length }
+    } catch {
+        $failure = $_.Exception.Message
+        $pickerReady = [bool](Find-Name 'Choose where to save the HAR file.')
+        $owned = @(Get-OwnedWindows | ForEach-Object {
+            "$($_.Current.Name) [$($_.Current.ClassName)]; fileName=$([bool](Get-SaveFileName $_)); save=$([bool](Find-DialogButton $_ $true))"
+        })
+        throw "$failure; prepared=$pickerReady; owned windows: $($owned -join ' | ')"
     } finally {
         if ($owned = Find-OwnedSaveDialog) {
             $cancel = Find-DialogButton $owned $false
@@ -442,11 +498,13 @@ function Get-WorkspaceCounts {
     $node = Find-Id 'WorkspaceTrafficCounts'
     if (!$node) { return }
     $caption = $node.Current.Name
+    $evicted = if ($caption -match '([0-9][0-9., ]*) evicted') { [int]($Matches[1] -replace '[^0-9]') } else { 0 }
     if ($caption -match '^(.+?) visible / (.+?) retained .*? ([0-9][0-9., ]*) active') {
         return @{
             visible = [int]($Matches[1] -replace '[^0-9]')
             retained = [int]($Matches[2] -replace '[^0-9]')
             active = [int]($Matches[3] -replace '[^0-9]')
+            evicted = $evicted
             caption = $caption
         }
     }
@@ -569,7 +627,7 @@ function Invoke-Scenario([string]$Name, [int]$Rate, [int]$Seconds, [scriptblock]
         throw "Missing or invalid generator summary for $Name."
     }
     Write-Host "  $($result.started)/$($result.planned) started; $($result.validated) validated; $($result.clientErrors) client errors; $($result.originArrivals) origin arrivals."
-    $exactRetention = if ($Name -in @('A-100', 'B-500', 'lab-proof', 'sustained')) { [Math]::Min([int]$result.started, $retentionLimit) }
+    $exactRetention = if ($Name -in @('A-100', 'B-500', 'lab-proof', 'lab-har', 'sustained')) { [Math]::Min([int]$result.started, $retentionLimit) }
     try {
         $drained = Wait-Observed 'idle capture and expected retained request count after load' {
             $counts = Get-WorkspaceCounts
@@ -853,6 +911,14 @@ try {
                 }
             }
         }
+        if ($VerifyScrollAnchor) {
+            Invoke-Scenario 'anchor-50k' 100 20 {
+                Wait-Tick ($script:measurement.startTicks + 2 * $clockFrequency)
+                Invoke-Measured '50k-anchor-35pct' { Measure-Anchor 35 }
+                Wait-Tick ($script:measurement.startTicks + 11 * $clockFrequency)
+                Invoke-Measured '50k-anchor-65pct' { Measure-Anchor 65 }
+            }
+        }
     }
 
     if ($FilterAt100k) {
@@ -868,6 +934,13 @@ try {
                     @{ retained = $count; filter = (Measure-Filters) }
                 }
             }
+        }
+    }
+
+    if ($ProveHar) {
+        Invoke-Scenario 'lab-har' 100 25 {
+            Wait-Tick ($script:measurement.startTicks + 6 * $clockFrequency)
+            Invoke-Measured 'session-har-export' { Measure-Export }
         }
     }
 
@@ -908,9 +981,14 @@ try {
 
     if (Test-Path -LiteralPath (Join-Path $out 'during-capture.har')) {
         $har = Get-Content -Raw -LiteralPath (Join-Path $out 'during-capture.har') | ConvertFrom-Json
-        $summary.exportEntries = @($har.log.entries).Count
+        if ($har.log.version -ne '1.2' -or !$har.log.entries) { throw 'The native picker did not save a populated HAR 1.2 document.' }
+        $entries = @($har.log.entries)
+        if (@($entries | Where-Object { $_.request.method -ne 'GET' -or $_.request.url -notmatch '^http://127\.0\.0\.1:\d+/measure/' }).Count) {
+            throw 'Unexpected request metadata in the native HAR document.'
+        }
+        $summary.exportEntries = $entries.Count
     }
-    if ($Scenario -in @('All','A') -and !$Smoke -and !$SkipExport -and !$summary.exportEntries) {
+    if (($ProveHar -or ($Scenario -in @('All','A') -and !$Smoke -and !$SkipExport)) -and !$summary.exportEntries) {
         throw 'No HAR entries were verified from the capture-under-load export.'
     }
     $failures = @($workloads | Where-Object {
