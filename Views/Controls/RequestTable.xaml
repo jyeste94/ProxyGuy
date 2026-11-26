@@ -1,269 +1,100 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-             x:Class="ProxyGuy.Views.Controls.RequestTable">
-    <Border Style="{StaticResource PanelBorderStyle}" Padding="0">
-        <Grid RowDefinitions="Auto,Auto,*">
-            <!-- Column headers -->
-            <Grid Padding="12,12,12,8" ColumnSpacing="12"
-                  Background="{StaticResource PanelAltBackgroundBrush}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="60" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="100" />
-                    <ColumnDefinition Width="100" />
-                    <ColumnDefinition Width="80" />
-                    <ColumnDefinition Width="120" />
-                    <ColumnDefinition Width="110" />
-                    <ColumnDefinition Width="120" />
-                    <ColumnDefinition Width="140" />
-                </Grid.ColumnDefinitions>
-                <Label Grid.Column="0" Text="ID" Style="{StaticResource DataHeaderLabelStyle}" />
-                <Label Grid.Column="1" Text="URL" Style="{StaticResource DataHeaderLabelStyle}" />
-                <Label Grid.Column="2" Text="Method" Style="{StaticResource DataHeaderLabelStyle}" />
-                <Label Grid.Column="3" Text="Status" Style="{StaticResource DataHeaderLabelStyle}" />
-                <Label Grid.Column="4" Text="Code" Style="{StaticResource DataHeaderLabelStyle}" />
-                <Label Grid.Column="5" Text="Time" Style="{StaticResource DataHeaderLabelStyle}">
-                    <Label.Triggers>
-                        <DataTrigger TargetType="Label" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Label.Triggers>
-                </Label>
-                <Label Grid.Column="6" Text="Duration" Style="{StaticResource DataHeaderLabelStyle}">
-                    <Label.Triggers>
-                        <DataTrigger TargetType="Label" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Label.Triggers>
-                </Label>
-                <Label Grid.Column="7" Text="Request" Style="{StaticResource DataHeaderLabelStyle}">
-                    <Label.Triggers>
-                        <DataTrigger TargetType="Label" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Label.Triggers>
-                </Label>
-                <Label Grid.Column="8" Text="Guardar" Style="{StaticResource DataHeaderLabelStyle}">
-                    <Label.Triggers>
-                        <DataTrigger TargetType="Label" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Label.Triggers>
-                </Label>
-            </Grid>
-            <BoxView HeightRequest="1" Color="{StaticResource DividerColor}" VerticalOptions="End" />
-
-            <!-- Filters -->
-            <Grid Grid.Row="1" Padding="12,8,12,10" ColumnSpacing="12" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
-                <StackLayout Orientation="Vertical" Spacing="2">
-                    <Label Text="URL Filter"
-                           Style="{StaticResource SectionTitleLabelStyle}" />
-                    <Entry Text="{Binding UrlFilter, Mode=TwoWay}"
-                           Placeholder="url contains / regex..."
-                           TextColor="{StaticResource TextSecondaryColor}" />
-                </StackLayout>
-                <StackLayout Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalOptions="Center">
-                    <Label Text="Regex" Style="{StaticResource CaptionLabelStyle}" />
-                    <Switch IsToggled="{Binding UseRegexFilter, Mode=TwoWay}" />
-                </StackLayout>
-
-                <VerticalStackLayout Grid.Column="2" Spacing="2">
-                    <VerticalStackLayout.Triggers>
-                        <DataTrigger TargetType="VerticalStackLayout" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </VerticalStackLayout.Triggers>
-                    <Label Text="Content-Type"
-                           Style="{StaticResource SectionTitleLabelStyle}" />
-                    <Entry Text="{Binding ContentTypeFilter, Mode=TwoWay}"
-                           Placeholder="json, html..."
-                           WidthRequest="150" />
-                </VerticalStackLayout>
-
-                <Label Grid.Column="3"
-                       Text="Usa !prefijo para excluir"
-                       Style="{StaticResource CaptionLabelStyle}"
-                       VerticalOptions="Center"
-                       TextColor="{StaticResource TextSecondaryColor}">
-                    <Label.Triggers>
-                        <DataTrigger TargetType="Label" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Label.Triggers>
-                </Label>
-                <VerticalStackLayout Grid.Column="4" Spacing="2">
-                    <VerticalStackLayout.Triggers>
-                        <DataTrigger TargetType="VerticalStackLayout" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </VerticalStackLayout.Triggers>
-                    <Label Text="Time"
-                           Style="{StaticResource SectionTitleLabelStyle}" />
-                    <Picker ItemsSource="{Binding TimeRangeOptions}"
-                            SelectedItem="{Binding SelectedTimeRange, Mode=TwoWay}"
-                            WidthRequest="120" />
-                </VerticalStackLayout>
-                <VerticalStackLayout Grid.Column="5" Spacing="2">
-                    <VerticalStackLayout.Triggers>
-                        <DataTrigger TargetType="VerticalStackLayout" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </VerticalStackLayout.Triggers>
-                    <Label Text="Size KB"
-                           Style="{StaticResource SectionTitleLabelStyle}" />
-                    <HorizontalStackLayout Spacing="4">
-                        <Entry Placeholder="Min" WidthRequest="58" Keyboard="Numeric" Text="{Binding MinResponseKb, Mode=TwoWay}" />
-                        <Entry Placeholder="Max" WidthRequest="58" Keyboard="Numeric" Text="{Binding MaxResponseKb, Mode=TwoWay}" />
-                    </HorizontalStackLayout>
-                </VerticalStackLayout>
-            </Grid>
-            <BoxView Grid.Row="1" HeightRequest="1" Color="{StaticResource DividerColor}" VerticalOptions="End" />
-
-            <!-- Data rows -->
-            <CollectionView Grid.Row="2"
-                            ItemsSource="{Binding VisibleRequests}"
-                            SelectionMode="Single"
-                            SelectedItem="{Binding CurrentRequest, Mode=TwoWay}"
-                            x:Name="RequestsCollection"
-                            BackgroundColor="Transparent"
-                            ItemSizingStrategy="MeasureFirstItem"
-                            ItemsUpdatingScrollMode="KeepScrollOffset"
-                            RemainingItemsThreshold="20"
-                            RemainingItemsThresholdReachedCommand="{Binding LoadMoreRequestsCommand}">
-                <CollectionView.EmptyView>
-                    <VerticalStackLayout Spacing="10" Padding="0,24" HorizontalOptions="Center" VerticalOptions="Center">
-                        <Label Text="&#xE8A5;"
-                               FontFamily="Segoe MDL2 Assets"
-                               FontSize="30"
-                               TextColor="{StaticResource DividerColor}"
-                               HorizontalTextAlignment="Center" />
-                        <Label Text="No hay peticiones para mostrar"
-                               FontFamily="{StaticResource PrimaryFont}"
-                               FontSize="14"
-                               TextColor="{StaticResource TextSecondaryColor}"
-                               HorizontalTextAlignment="Center" />
-                        <Label Text="Prueba a limpiar filtros o generar tráfico"
-                               Style="{StaticResource CaptionLabelStyle}"
-                               HorizontalTextAlignment="Center" />
-                    </VerticalStackLayout>
-                </CollectionView.EmptyView>
-                <CollectionView.ItemsLayout>
-                    <LinearItemsLayout Orientation="Vertical" ItemSpacing="0" />
-                </CollectionView.ItemsLayout>
-                <CollectionView.ItemTemplate>
-                    <DataTemplate>
-                        <Grid RowDefinitions="Auto,1">
-                            <Grid Grid.Row="0" ColumnSpacing="12" Style="{StaticResource DataRowGridStyle}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="60" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="100" />
-                                    <ColumnDefinition Width="100" />
-                                    <ColumnDefinition Width="80" />
-                                    <ColumnDefinition Width="120" />
-                                    <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="120" />
-                                    <ColumnDefinition Width="140" />
-                                </Grid.ColumnDefinitions>
-                                <Grid.Triggers>
-                                    <DataTrigger TargetType="Grid" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsDenseRows}" Value="True">
-                                        <Setter Property="Padding" Value="10,5" />
-                                    </DataTrigger>
-                                </Grid.Triggers>
-
-                                <Label Grid.Column="0" Text="{Binding Id}" FontFamily="{StaticResource PrimaryFont}" FontSize="13" />
-
-                                <HorizontalStackLayout Grid.Column="1" Spacing="8">
-                                    <Ellipse WidthRequest="7" HeightRequest="7" Fill="{StaticResource PrimaryBlueBrush}" VerticalOptions="Center">
-                                        <Ellipse.Triggers>
-                                            <DataTrigger TargetType="Ellipse" Binding="{Binding IsActive}" Value="False">
-                                                <Setter Property="Fill" Value="{StaticResource DividerBrush}" />
-                                            </DataTrigger>
-                                        </Ellipse.Triggers>
-                                    </Ellipse>
-                                    <Label Text="{Binding Url}" FontFamily="{StaticResource PrimaryFont}" FontSize="13" LineBreakMode="TailTruncation" />
-                                </HorizontalStackLayout>
-
-                                <Label Grid.Column="2" Text="{Binding Method}" FontFamily="{StaticResource PrimaryFont}" FontSize="13" />
-
-                                <Label Grid.Column="3" Text="{Binding Status}" FontFamily="{StaticResource PrimaryFont}" FontSize="13" />
-
-                                <Label Grid.Column="4" Text="{Binding Code}" FontFamily="{StaticResource PrimaryFont}" FontSize="13" />
-
-                                <Label Grid.Column="5" Text="{Binding Time, StringFormat='{0:HH:mm:ss}'}" FontFamily="{StaticResource PrimaryFont}" FontSize="13">
-                                    <Label.Triggers>
-                                        <DataTrigger TargetType="Label" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsVeryCompactLayout}" Value="True">
-                                            <Setter Property="IsVisible" Value="False" />
-                                        </DataTrigger>
-                                    </Label.Triggers>
-                                </Label>
-
-                                <Label Grid.Column="6" Text="{Binding Duration}" FontFamily="{StaticResource PrimaryFont}" FontSize="13">
-                                    <Label.Triggers>
-                                        <DataTrigger TargetType="Label" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsCompactLayout}" Value="True">
-                                            <Setter Property="IsVisible" Value="False" />
-                                        </DataTrigger>
-                                    </Label.Triggers>
-                                </Label>
-
-                                <Border Grid.Column="7" Style="{StaticResource BadgeStyle}" Background="Transparent" StrokeThickness="1">
-                                    <Border.Triggers>
-                                        <DataTrigger TargetType="Border" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsCompactLayout}" Value="True">
-                                            <Setter Property="IsVisible" Value="False" />
-                                        </DataTrigger>
-                                        <DataTrigger TargetType="Border" Binding="{Binding RequestLabel}" Value="">
-                                            <Setter Property="IsVisible" Value="False" />
-                                        </DataTrigger>
-                                        <DataTrigger TargetType="Border" Binding="{Binding IsActive}" Value="True">
-                                            <Setter Property="Background" Value="{StaticResource PrimaryBlueBrush}" />
-                                            <Setter Property="Stroke" Value="{StaticResource PrimaryBlueBrush}" />
-                                        </DataTrigger>
-                                        <DataTrigger TargetType="Border" Binding="{Binding RequestLabel, Converter={StaticResource StringContainsConverter}, ConverterParameter='ERR'}" Value="True">
-                                            <Setter Property="Background" Value="{StaticResource DangerSoftBackgroundBrush}" />
-                                            <Setter Property="Stroke" Value="{StaticResource DangerSoftBorderBrush}" />
-                                        </DataTrigger>
-                                    </Border.Triggers>
-                                    <Label Text="{Binding RequestLabel}"
-                                           FontSize="12"
-                                           FontFamily="{StaticResource PrimaryFont}"
-                                           TextColor="{StaticResource TextPrimaryColor}">
-                                        <Label.Triggers>
-                                            <DataTrigger TargetType="Label" Binding="{Binding IsActive}" Value="True">
-                                                <Setter Property="TextColor" Value="White" />
-                                                <Setter Property="FontAttributes" Value="Bold" />
-                                            </DataTrigger>
-                                        </Label.Triggers>
-                                    </Label>
-                                </Border>
-
-                                <Button Grid.Column="8"
-                                        Text="Guardar"
-                                        Style="{StaticResource GhostButtonStyle}"
-                                        Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.SaveRequestCommand}"
-                                        CommandParameter="{Binding}">
-                                    <Button.Triggers>
-                                        <DataTrigger TargetType="Button" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsVeryCompactLayout}" Value="True">
-                                            <Setter Property="IsVisible" Value="False" />
-                                        </DataTrigger>
-                                    </Button.Triggers>
-                                </Button>
-                            </Grid>
-                            <BoxView Grid.Row="1" HeightRequest="1" Color="{StaticResource DividerColor}" Opacity="0.55" />
-                        </Grid>
-                    </DataTemplate>
-                </CollectionView.ItemTemplate>
-                <CollectionView.FooterTemplate>
-                    <DataTemplate>
-                        <Grid Padding="0,8" IsVisible="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.HasMoreItems}">
-                            <Button Text="Cargar más"
-                                    Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.LoadMoreRequestsCommand}"
-                                    Style="{StaticResource PrimaryButtonStyle}"
-                                    HorizontalOptions="Center" />
-                        </Grid>
-                    </DataTemplate>
-                </CollectionView.FooterTemplate>
-            </CollectionView>
+             xmlns:models="clr-namespace:ProxyGuy.Models"
+             x:Class="ProxyGuy.Views.Controls.RequestTable"
+             BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceLight}, Dark={StaticResource SurfaceDark}}">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*" IsClippedToBounds="True">
+        <Grid Padding="6,4" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
+            <Entry x:Name="SearchEntry" AutomationId="TrafficSearch" Text="{Binding UrlFilter}" FontSize="12" Placeholder="Search traffic · method:GET status:2xx" />
+            <Button Grid.Column="1" Text="Filters" Style="{StaticResource DesktopButton}" Command="{Binding ToggleAdvancedFiltersCommand}" />
+            <Button Grid.Column="2" Text="Reset" Style="{StaticResource DesktopButton}" Command="{Binding ClearFiltersCommand}" />
+            <Button Grid.Column="3" Text="Columns" AutomationId="ConfigureTrafficColumns" Style="{StaticResource DesktopButton}" Clicked="ToggleColumns" />
         </Grid>
-    </Border>
+        <ScrollView Grid.Row="1" IsVisible="{Binding ShowAdvancedFilters}" Orientation="Horizontal">
+            <HorizontalStackLayout Padding="6,0,6,4" Spacing="6">
+                <Picker Title="Method" FontSize="12" ItemsSource="{Binding MethodOptions}" SelectedItem="{Binding MethodFilter}" WidthRequest="92" />
+                <Picker Title="Status" FontSize="12" ItemsSource="{Binding StatusOptions}" SelectedItem="{Binding StatusFilter}" WidthRequest="108" />
+                <Entry Placeholder="Content-Type" FontSize="12" Text="{Binding ContentTypeFilter}" WidthRequest="120" />
+                <Picker Title="Time" FontSize="12" ItemsSource="{Binding TimeRangeOptions}" SelectedItem="{Binding SelectedTimeRange}" WidthRequest="100" />
+                <Entry Placeholder="Min KiB" FontSize="12" Text="{Binding MinResponseKb}" WidthRequest="78" />
+                <Entry Placeholder="Max KiB" FontSize="12" Text="{Binding MaxResponseKb}" WidthRequest="78" />
+                <CheckBox IsChecked="{Binding UseRegexFilter}" SemanticProperties.Description="Treat search as a regular expression" />
+                <Label Text="Regex" Style="{StaticResource DesktopCaption}" />
+                <Button Text="Save search" Style="{StaticResource DesktopButton}" Command="{Binding SaveFilterCommand}" />
+            </HorizontalStackLayout>
+        </ScrollView>
+        <ScrollView Grid.Row="2" x:Name="ColumnSettings" IsVisible="False" Orientation="Horizontal">
+            <HorizontalStackLayout Spacing="6" Padding="6,0,6,4">
+                <Picker x:Name="ColumnPicker" WidthRequest="134" Title="Column" SelectedIndexChanged="OnColumnPickerChanged" />
+                <Button x:Name="ToggleColumnButton" Text="Hide" CommandParameter="visibility" Style="{StaticResource DesktopButton}" Clicked="ChangeColumn" />
+                <Button Text="←" CommandParameter="left" Style="{StaticResource DesktopButton}" Clicked="ChangeColumn" ToolTipProperties.Text="Move column left" />
+                <Button Text="→" CommandParameter="right" Style="{StaticResource DesktopButton}" Clicked="ChangeColumn" ToolTipProperties.Text="Move column right" />
+                <Entry x:Name="ColumnWidthEntry" AutomationId="TrafficColumnWidth" WidthRequest="82" Keyboard="Numeric" SemanticProperties.Description="Column width in DIP" />
+                <Button Text="Set width" CommandParameter="width" Style="{StaticResource DesktopButton}" Clicked="ChangeColumn" />
+                <Button Text="Defaults" CommandParameter="reset" Style="{StaticResource DesktopButton}" Clicked="ChangeColumn" />
+                <Label x:Name="ColumnStatus" Style="{StaticResource DesktopCaption}" />
+            </HorizontalStackLayout>
+        </ScrollView>
+        <Grid Grid.Row="3" Padding="6,0,6,4" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <Label Text="{Binding FilterError}" Style="{StaticResource DesktopCaption}" ToolTipProperties.Text="{Binding FilterError}"
+                   TextColor="{AppThemeBinding Light={StaticResource ErrorLight}, Dark={StaticResource ErrorDark}}" />
+            <Label Text="{Binding SearchProgress}" Style="{StaticResource DesktopCaption}" />
+            <HorizontalStackLayout Grid.Column="1" Spacing="4">
+                <Label Text="{Binding NewRequests, StringFormat='{0} new'}" Style="{StaticResource DesktopCaption}">
+                    <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding NewRequests}" Value="0"><Setter Property="IsVisible" Value="False" /></DataTrigger></Label.Triggers>
+                </Label>
+                <Button Text="First" Command="{Binding JumpToFirstCommand}" Style="{StaticResource DesktopButton}" />
+                <Button Text="Latest" Command="{Binding JumpToLatestCommand}" Style="{StaticResource DesktopButton}" />
+                <CheckBox IsChecked="{Binding FollowLive}" WidthRequest="28" SemanticProperties.Description="Follow live in capture order" />
+                <Label Text="Follow live" Style="{StaticResource DesktopCaption}" />
+            </HorizontalStackLayout>
+        </Grid>
+        <ScrollView Grid.Row="4" Orientation="Horizontal" Margin="0,0,12,0" Scrolled="OnColumnsScrolled"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}">
+        <Grid x:Name="ColumnHeader" HeightRequest="30" ColumnDefinitions="48,58,122,*,54,74,72,24" HorizontalOptions="Start">
+            <Button Text="ID" AutomationId="TrafficColumnIdHeader" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="ID" />
+            <Button Grid.Column="1" Text="Method" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="Method" />
+            <Button Grid.Column="2" Text="Host" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="Host" />
+            <Button Grid.Column="3" Text="Path / query" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="Path" />
+            <Button Grid.Column="4" Text="Code" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="Code" />
+            <Button Grid.Column="5" Text="Duration" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="Duration" />
+            <Button Grid.Column="6" Text="Bytes" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="Size" />
+            <Button Grid.Column="7" Text="★" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="Pin" />
+        </Grid>
+        </ScrollView>
+        <CollectionView Grid.Row="5" x:Name="RequestsCollection" ItemsSource="{Binding VisibleRequests}" SelectionMode="Multiple"
+                        SelectionChanged="OnSelectionChanged" Scrolled="OnScrolled" ItemSizingStrategy="MeasureFirstItem"
+                        ItemsUpdatingScrollMode="KeepScrollOffset">
+            <CollectionView.EmptyView>
+                <Label Text="No matching requests. Start the proxy and configure a client to use its loopback endpoint."
+                       Style="{StaticResource DesktopCaption}" HorizontalOptions="Center" VerticalOptions="Center" />
+            </CollectionView.EmptyView>
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="models:RequestItem">
+                    <Grid ColumnDefinitions="48,58,122,*,54,74,72,24" HeightRequest="34" Style="{StaticResource DesktopRow}"
+                          Loaded="OnRequestRowLoaded" Unloaded="OnRequestRowUnloaded" HorizontalOptions="Start">
+                        <Grid.Triggers>
+                            <DataTrigger TargetType="Grid" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.IsDenseRows}" Value="True">
+                                <Setter Property="HeightRequest" Value="28" />
+                            </DataTrigger>
+                        </Grid.Triggers>
+                        <Label Text="{Binding Id}" Style="{StaticResource DesktopCell}" />
+                        <Label Grid.Column="1" Text="{Binding Method}" Style="{StaticResource DesktopCell}"
+                               TextColor="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                        <Label Grid.Column="2" Text="{Binding Host}" ToolTipProperties.Text="{Binding Host}" Style="{StaticResource DesktopCell}" />
+                        <Label Grid.Column="3" Text="{Binding Path}" ToolTipProperties.Text="{Binding Url}" Style="{StaticResource DesktopCell}" />
+                        <Label Grid.Column="4" Text="{Binding Code}" ToolTipProperties.Text="{Binding Status}" Style="{StaticResource DesktopCell}">
+                            <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding IsError}" Value="True">
+                                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ErrorLight}, Dark={StaticResource ErrorDark}}" />
+                            </DataTrigger></Label.Triggers>
+                        </Label>
+                        <Label Grid.Column="5" Text="{Binding Duration}" ToolTipProperties.Text="{Binding Ttfb, StringFormat='To response headers: {0}'}" Style="{StaticResource DesktopCell}" />
+                        <Label Grid.Column="6" Text="{Binding Size}" ToolTipProperties.Text="{Binding ContentType}" Style="{StaticResource DesktopCell}" />
+                        <Label Grid.Column="7" Text="{Binding RequestLabel}" ToolTipProperties.Text="{Binding Status}" Style="{StaticResource DesktopCell}" />
+                    </Grid>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+    </Grid>
 </ContentView>

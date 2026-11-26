@@ -1,12 +1,13 @@
 using System;
-using System.Collections.ObjectModel;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
-using System.Linq;
+using System.Security;
 using System.Threading.Tasks;
-using CommunityToolkit.Maui.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.Maui.Controls;
+using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.Storage;
 using ProxyGuy.Models;
 using ProxyGuy.Services;
 
@@ -14,90 +15,134 @@ namespace ProxyGuy.ViewModels;
 
 public partial class MapLocalViewModel : ObservableObject
 {
-    public ObservableCollection<MapLocalRule> Rules => RuleManager.Instance.Rules;
+    private static readonly RuleManager Manager = RuleManager.Instance;
 
     [ObservableProperty]
-    private string newPattern = "api/v1/user";
+    private IReadOnlyList<MapLocalRule> rules;
+
+    [ObservableProperty]
+    private string newPattern = string.Empty;
 
     [ObservableProperty]
     private string newFilePath = string.Empty;
 
     [ObservableProperty]
-    private int newStatusCode = 200;
+    private string newMethod = string.Empty;
+
+    [ObservableProperty]
+    private string newStatusCode = "200";
+
+    [ObservableProperty]
+    private string newPriority = "0";
+
+    [ObservableProperty]
+    private string newContentType = string.Empty;
+
+    [ObservableProperty]
+    private string newHeaders = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    private string? errorMessage;
+
+    public bool HasError => ErrorMessage is not null;
+
+    public MapLocalViewModel()
+    {
+        var viewModel = new WeakReference<MapLocalViewModel>(this);
+        Manager.RulesChanged += OnRulesChanged;
+        rules = Manager.GetSnapshot();
+
+        void OnRulesChanged(object? sender, EventArgs args)
+        {
+            if (viewModel.TryGetTarget(out var target))
+                MainThread.BeginInvokeOnMainThread(target.RefreshRules);
+            else
+                Manager.RulesChanged -= OnRulesChanged;
+        }
+    }
+
+    private void RefreshRules() => Rules = Manager.GetSnapshot();
 
     [RelayCommand]
     private async Task PickFile()
     {
+        ErrorMessage = null;
         try
         {
             var result = await FilePicker.Default.PickAsync();
-            if (result != null)
+            if (result is null)
+                return;
+
+            RuleManager.ValidateLocalFile(result.FullPath);
+            NewFilePath = result.FullPath;
+        }
+        catch (OperationCanceledException)
+        {
+            // The picker can also signal dismissal via cancellation.
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Could not select the local file: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void AddRule()
+    {
+        ErrorMessage = null;
+        if (!int.TryParse(NewStatusCode, NumberStyles.Integer, CultureInfo.InvariantCulture, out var statusCode))
+        {
+            ErrorMessage = "Enter a final HTTP status between 200 and 599.";
+            return;
+        }
+
+        if (!int.TryParse(NewPriority, NumberStyles.Integer, CultureInfo.InvariantCulture, out var priority))
+        {
+            ErrorMessage = "Enter a whole number for the rule priority.";
+            return;
+        }
+
+        try
+        {
+            Manager.AddRule(new MapLocalRule
             {
-                NewFilePath = result.FullPath;
-            }
+                UrlPattern = NewPattern,
+                LocalFilePath = NewFilePath,
+                Method = NewMethod,
+                StatusCode = statusCode,
+                Priority = priority,
+                ContentTypeOverride = NewContentType,
+                ResponseHeadersText = NewHeaders
+            });
         }
-        catch
+        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException or
+            ArgumentException or NotSupportedException or SecurityException)
         {
-            // Ignore cancel
+            ErrorMessage = ex.Message;
+            return;
         }
+
+        NewPattern = string.Empty;
+        NewFilePath = string.Empty;
+        NewMethod = string.Empty;
+        NewStatusCode = "200";
+        NewPriority = "0";
+        NewContentType = string.Empty;
+        NewHeaders = string.Empty;
     }
 
     [RelayCommand]
-    private async Task AddRule()
+    private void RemoveRule(MapLocalRule? rule)
     {
-        if (string.IsNullOrWhiteSpace(NewPattern) || string.IsNullOrWhiteSpace(NewFilePath))
-        {
-            await ShowAlert("Datos incompletos", "Debes indicar patron y archivo local.");
-            return;
-        }
-
-        if (!File.Exists(NewFilePath))
-        {
-            await ShowAlert("Archivo no valido", "El archivo local seleccionado no existe.");
-            return;
-        }
-
-        if (NewStatusCode < 100 || NewStatusCode > 599)
-        {
-            await ShowAlert("Status invalido", "El status debe estar entre 100 y 599.");
-            return;
-        }
-
-        if (Rules.Any(r => string.Equals(r.UrlPattern, NewPattern, StringComparison.OrdinalIgnoreCase)
-                           && string.Equals(r.LocalFilePath, NewFilePath, StringComparison.OrdinalIgnoreCase)))
-        {
-            await ShowAlert("Regla duplicada", "Ya existe una regla con ese patron y archivo.");
-            return;
-        }
-
-        var rule = new MapLocalRule
-        {
-            UrlPattern = NewPattern,
-            LocalFilePath = NewFilePath,
-            StatusCode = NewStatusCode,
-            IsEnabled = true
-        };
-
-        RuleManager.Instance.AddRule(rule);
-
-        // Reset
-        NewPattern = "";
-        NewFilePath = "";
+        if (rule is not null)
+            Manager.RemoveRule(rule);
     }
 
     [RelayCommand]
-    private void RemoveRule(MapLocalRule rule)
+    private void ToggleRule(MapLocalRule? rule)
     {
-        if (rule == null) return;
-        RuleManager.Instance.RemoveRule(rule);
-    }
-
-    private static Task ShowAlert(string title, string message)
-    {
-        var page = Application.Current?.MainPage;
-        if (page == null)
-            return Task.CompletedTask;
-
-        return page.DisplayAlert(title, message, "OK");
+        if (rule is not null)
+            Manager.ToggleRule(rule);
     }
 }

@@ -1,110 +1,87 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
+using System.Globalization;
+using System.Text.Json;
 
 namespace ProxyGuy.Helpers;
 
 public static class PostmanHelper
 {
-    public static async Task<Dictionary<string, object?>> CreateCollectionAsync(IEnumerable<RequestInfo> infos)
+    public static async Task WriteAsync(Stream destination, IEnumerable<RequestInfo> requests,
+        CancellationToken cancellationToken = default)
     {
-        var items = new List<Dictionary<string, object?>>();
-        foreach (var info in infos.OrderBy(i => i.Time))
+        cancellationToken.ThrowIfCancellationRequested();
+        using var writer = new Utf8JsonWriter(destination);
+        writer.WriteStartObject();
+        writer.WriteStartObject("info");
+        writer.WriteString("_postman_id", Guid.NewGuid());
+        writer.WriteString("name", "ProxyGuy Session " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+        writer.WriteString("schema", "https://schema.getpostman.com/json/collection/v2.1.0/collection.json");
+        writer.WriteEndObject();
+        writer.WriteStartArray("item");
+        var index = 0;
+        foreach (var info in requests)
         {
-            items.Add(await CreateItemAsync(info));
-        }
-
-        return new Dictionary<string, object?>
-        {
-            ["info"] = new Dictionary<string, object?>
+            cancellationToken.ThrowIfCancellationRequested();
+            index++;
+            string? body;
+            try
             {
-                ["_postman_id"] = Guid.NewGuid().ToString(),
-                ["name"] = $"ProxyGuy Session {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
-                ["schema"] = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
-            },
-            ["item"] = items
-        };
-    }
-
-    private static async Task<Dictionary<string, object?>> CreateItemAsync(RequestInfo info)
-    {
-        var headers = info.RequestHeaders
-            .Select(h => new Dictionary<string, object?> { ["key"] = h.Key, ["value"] = h.Value, ["type"] = "text" })
-            .ToList<object>();
-
-        var request = new Dictionary<string, object?>
-        {
-            ["method"] = info.Method,
-            ["header"] = headers,
-            ["url"] = BuildUrlObject(info.Url)
-        };
-
-        var body = await BodyStorage.LoadBodyAsync(info.RequestBodyPath, info.RequestBody);
-        if (!string.IsNullOrWhiteSpace(body) && !string.Equals(info.Method, "GET", StringComparison.OrdinalIgnoreCase))
-        {
-            request["body"] = new Dictionary<string, object?>
-            {
-                ["mode"] = "raw",
-                ["raw"] = body,
-                ["options"] = new Dictionary<string, object?>
-                {
-                    ["raw"] = new Dictionary<string, object?> { ["language"] = GuessLanguage(info.RequestHeaders, body) }
-                }
-            };
-        }
-
-        return new Dictionary<string, object?>
-        {
-            ["name"] = $"{info.Method} {info.Domain}",
-            ["request"] = request,
-            ["response"] = Array.Empty<object>()
-        };
-    }
-
-    private static Dictionary<string, object?> BuildUrlObject(string rawUrl)
-    {
-        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
-        {
-            return new Dictionary<string, object?> { ["raw"] = rawUrl };
-        }
-
-        var query = new List<Dictionary<string, object?>>();
-        var queryString = uri.Query.TrimStart('?');
-        if (!string.IsNullOrWhiteSpace(queryString))
-        {
-            foreach (var pair in queryString.Split('&', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var parts = pair.Split('=', 2);
-                query.Add(new Dictionary<string, object?>
-                {
-                    ["key"] = Uri.UnescapeDataString(parts[0]),
-                    ["value"] = parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : string.Empty
-                });
+                RequestReplay.ValidateUrl(info.Url);
+                body = await RequestReplay.LoadTextAsync(info, cancellationToken).ConfigureAwait(false);
             }
-        }
+            catch (InvalidOperationException ex)
+            {
+                throw new InvalidOperationException($"Request {index} of the export cannot be replayed. {ex.Message}", ex);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
 
-        return new Dictionary<string, object?>
-        {
-            ["raw"] = rawUrl,
-            ["protocol"] = uri.Scheme,
-            ["host"] = uri.Host.Split('.').Cast<object>().ToArray(),
-            ["path"] = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).Cast<object>().ToArray(),
-            ["query"] = query
-        };
+            writer.WriteStartObject();
+            writer.WriteString("name", $"{info.Method} {info.Domain}");
+            writer.WriteStartObject("request");
+            writer.WriteString("method", info.Method);
+            writer.WriteString("url", info.Url);
+            writer.WriteStartArray("header");
+            foreach (var header in info.RequestHeaders)
+            {
+                if (RequestReplay.ShouldSkipHeader(header.Key))
+                    continue;
+                writer.WriteStartObject();
+                writer.WriteString("key", header.Key);
+                writer.WriteString("value", header.Value);
+                writer.WriteString("type", "text");
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
+            if (body != null)
+            {
+                writer.WriteStartObject("body");
+                writer.WriteString("mode", "raw");
+                writer.WriteString("raw", body);
+                writer.WriteStartObject("options");
+                writer.WriteStartObject("raw");
+                writer.WriteString("language", GuessLanguage(info.RequestPayload.ContentType));
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+            writer.WriteEndObject();
+            writer.WriteStartArray("response");
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static string GuessLanguage(IEnumerable<KeyValuePair<string, string>> headers, string body)
+    private static string GuessLanguage(string? contentType)
     {
-        var contentType = headers.FirstOrDefault(h => h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)).Value;
-        if (contentType.Contains("json", StringComparison.OrdinalIgnoreCase))
+        if (contentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true)
             return "json";
-        if (contentType.Contains("xml", StringComparison.OrdinalIgnoreCase))
+        if (contentType?.Contains("xml", StringComparison.OrdinalIgnoreCase) == true)
             return "xml";
-        if (contentType.Contains("html", StringComparison.OrdinalIgnoreCase))
+        if (contentType?.Contains("html", StringComparison.OrdinalIgnoreCase) == true)
             return "html";
-        if (body.StartsWith("{") || body.StartsWith("["))
-            return "json";
         return "text";
     }
 }

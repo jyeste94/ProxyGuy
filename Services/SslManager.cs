@@ -1,7 +1,8 @@
-using System;
 using System.Collections.ObjectModel;
-using System.Linq;
-using System.Text.RegularExpressions;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Globalization;
+using System.Net;
 using ProxyGuy.Models;
 
 namespace ProxyGuy.Services;
@@ -11,49 +12,154 @@ public class SslManager
     private static readonly SslManager _instance = new();
     public static SslManager Instance => _instance;
 
+    // The UI owns this collection. Network callbacks only read the published snapshot.
     public ObservableCollection<SslRule> Rules { get; } = new();
 
-    private SslManager() { }
+    private readonly HashSet<SslRule> _observedRules = new();
+    private List<HostRule> _enabledRules = new();
+
+    private SslManager()
+    {
+        Rules.CollectionChanged += OnRulesChanged;
+    }
 
     public bool ShouldDecrypt(string host)
     {
-        if (string.IsNullOrWhiteSpace(host)) return false;
+        var snapshot = Volatile.Read(ref _enabledRules);
+        if (snapshot.Count == 0 || string.IsNullOrWhiteSpace(host))
+            return false;
 
-        var activeRules = Rules.Where(r => r.IsEnabled).ToList();
-        
-        // If no active rules, we assume user wants to capture everything (default behavior)
-        if (activeRules.Count == 0)
-            return true;
+        var normalized = NormalizeHost(host);
+        if (normalized is null)
+            return false;
 
-        return activeRules.Any(r => IsMatch(r.HostPattern, host));
+        foreach (var rule in snapshot)
+        {
+            if (rule.Matches(normalized))
+                return true;
+        }
+
+        return false;
     }
 
-    private bool IsMatch(string pattern, string host)
+    public bool AddRule(string pattern)
     {
-        if (string.IsNullOrWhiteSpace(pattern)) return false;
-        
-        // Handle wildcards
-        // *.google.com should match mail.google.com
-        // We escape the pattern but replace \* with .*
-        var regexPattern = "^" + Regex.Escape(pattern).Replace("\\*", ".*") + "$";
-        return Regex.IsMatch(host, regexPattern, RegexOptions.IgnoreCase);
+        if (!TryParseRule(pattern, out var parsed))
+            return false;
+
+        foreach (var rule in Rules)
+        {
+            if (TryParseRule(rule.HostPattern, out var existing) &&
+                existing.IsWildcard == parsed.IsWildcard &&
+                string.Equals(existing.Host, parsed.Host, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+
+        Rules.Add(new SslRule { HostPattern = parsed.IsWildcard ? "*." + parsed.Host : parsed.Host });
+        return true;
     }
-    
-    public void AddRule(string pattern)
+
+    public void RemoveRule(SslRule rule) => Rules.Remove(rule);
+
+    private void OnRulesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            foreach (var rule in _observedRules)
+                rule.PropertyChanged -= OnRuleChanged;
+            _observedRules.Clear();
+        }
+        else if (e.OldItems is not null)
+        {
+            foreach (SslRule rule in e.OldItems)
+            {
+                if (!Rules.Contains(rule) && _observedRules.Remove(rule))
+                    rule.PropertyChanged -= OnRuleChanged;
+            }
+        }
+
+        foreach (var rule in Rules)
+        {
+            if (_observedRules.Add(rule))
+                rule.PropertyChanged += OnRuleChanged;
+        }
+
+        PublishRules();
+    }
+
+    private void OnRuleChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SslRule.IsEnabled) or nameof(SslRule.HostPattern))
+            PublishRules();
+    }
+
+    private void PublishRules()
+    {
+        var snapshot = new List<HostRule>(Rules.Count);
+        foreach (var rule in Rules)
+        {
+            if (rule.IsEnabled && TryParseRule(rule.HostPattern, out var parsed))
+                snapshot.Add(parsed);
+        }
+
+        Volatile.Write(ref _enabledRules, snapshot);
+    }
+
+    private static bool TryParseRule(string? pattern, out HostRule rule)
+    {
+        rule = default;
         if (string.IsNullOrWhiteSpace(pattern))
-            return;
+            return false;
 
-        var normalized = pattern.Trim();
-        var exists = Rules.Any(r => string.Equals(r.HostPattern, normalized, StringComparison.OrdinalIgnoreCase));
-        if (exists)
-            return;
+        pattern = pattern.Trim();
+        var wildcard = pattern.StartsWith("*.", StringComparison.Ordinal);
+        var host = NormalizeHost(wildcard ? pattern[2..] : pattern);
+        if (host is null || host.Contains('*'))
+            return false;
 
-        Rules.Add(new SslRule { HostPattern = normalized });
+        var kind = Uri.CheckHostName(host);
+        if (kind == UriHostNameType.Unknown ||
+            wildcard && (kind != UriHostNameType.Dns || !host.Contains('.')))
+            return false;
+
+        rule = new HostRule(host, wildcard);
+        return true;
     }
 
-    public void RemoveRule(SslRule rule)
+    private static string? NormalizeHost(string host)
     {
-        Rules.Remove(rule);
+        host = host.Trim().TrimEnd('.');
+        if (host.Contains(':'))
+        {
+            // IPAddress parsing also accepts bracketed literals followed by a port.
+            if (host.Contains('[') && !(host.StartsWith('[') && host.EndsWith(']')))
+                return null;
+
+            return IPAddress.TryParse(host, out var address) ? address.ToString() : null;
+        }
+
+        foreach (var character in host)
+        {
+            if (character <= 0x7f)
+                continue;
+
+            try { return new IdnMapping().GetAscii(host); }
+            catch (ArgumentException) { return null; }
+        }
+
+        return host;
+    }
+
+    private readonly record struct HostRule(string Host, bool IsWildcard)
+    {
+        public bool Matches(string candidate)
+        {
+            if (!IsWildcard)
+                return string.Equals(candidate, Host, StringComparison.OrdinalIgnoreCase);
+
+            return candidate.Length > Host.Length + 1 &&
+                candidate[candidate.Length - Host.Length - 1] == '.' &&
+                candidate.EndsWith(Host, StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

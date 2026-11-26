@@ -5,6 +5,8 @@ VisualStudioVersion = 17.12.35527.113
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ProxyGuy", "ProxyGuy.csproj", "{FAFC99B9-FC84-4C6F-9266-8AE105780582}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ProxyGuy.Tests", "tests\ProxyGuy.Tests\ProxyGuy.Tests.csproj", "{3D7EB253-876C-4648-AB05-C6828B0833FC}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -24,6 +26,14 @@ Global
 		{FAFC99B9-FC84-4C6F-9266-8AE105780582}.Release|x64.ActiveCfg = Release|Any CPU
 		{FAFC99B9-FC84-4C6F-9266-8AE105780582}.Release|x64.Build.0 = Release|Any CPU
 		{FAFC99B9-FC84-4C6F-9266-8AE105780582}.Release|x64.Deploy.0 = Release|Any CPU
+		{3D7EB253-876C-4648-AB05-C6828B0833FC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3D7EB253-876C-4648-AB05-C6828B0833FC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3D7EB253-876C-4648-AB05-C6828B0833FC}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3D7EB253-876C-4648-AB05-C6828B0833FC}.Debug|x64.Build.0 = Debug|Any CPU
+		{3D7EB253-876C-4648-AB05-C6828B0833FC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3D7EB253-876C-4648-AB05-C6828B0833FC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3D7EB253-876C-4648-AB05-C6828B0833FC}.Release|x64.ActiveCfg = Release|Any CPU
+		{3D7EB253-876C-4648-AB05-C6828B0833FC}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

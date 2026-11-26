@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ProxyGuy.Views.TrafficComparisonPage"
+             Title="Compare Requests">
+    <Grid Padding="16" RowDefinitions="Auto,Auto,Auto,Auto,*" RowSpacing="8">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Label Text="Compare Requests" FontSize="20" FontAttributes="Bold" VerticalOptions="Center" />
+            <Button Grid.Column="1" Text="Close" Clicked="OnCloseClicked" />
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,*,*" ColumnSpacing="8">
+            <Picker x:Name="DirectionPicker" Title="Message" SemanticProperties.Description="HTTP message">
+                <Picker.Items>
+                    <x:String>Request</x:String>
+                    <x:String>Response</x:String>
+                </Picker.Items>
+            </Picker>
+            <Picker x:Name="SectionPicker" Grid.Column="1" Title="Section" SemanticProperties.Description="Comparison section">
+                <Picker.Items>
+                    <x:String>Status</x:String>
+                    <x:String>Headers</x:String>
+                    <x:String>Body</x:String>
+                </Picker.Items>
+            </Picker>
+            <Picker x:Name="LayoutPicker" Grid.Column="2" Title="Layout" SemanticProperties.Description="Comparison layout">
+                <Picker.Items>
+                    <x:String>Side by side</x:String>
+                    <x:String>Unified</x:String>
+                </Picker.Items>
+            </Picker>
+        </Grid>
+        <VerticalStackLayout x:Name="BodyOptions" Grid.Row="2" IsVisible="False" Spacing="4">
+            <HorizontalStackLayout Spacing="8">
+                <Switch x:Name="JsonSwitch" SemanticProperties.Description="Compare JSON structure" />
+                <Label Text="Compare JSON structure" VerticalOptions="Center" />
+            </HorizontalStackLayout>
+            <Grid x:Name="JsonOptions" IsVisible="False" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <VerticalStackLayout Spacing="4">
+                    <Label Text="Ignored property paths (one JSON Pointer per line; e.g. /items/0/id)"
+                           Style="{StaticResource CaptionLabelStyle}" />
+                    <Editor x:Name="IgnoredPathsEditor" HeightRequest="68" Placeholder="/timestamp"
+                            SemanticProperties.Description="Ignored JSON property paths" Style="{StaticResource CodeEditorStyle}" />
+                </VerticalStackLayout>
+                <Button Grid.Column="1" Text="Apply" Clicked="OnApplyClicked" VerticalOptions="End" />
+            </Grid>
+        </VerticalStackLayout>
+        <Label x:Name="NoticeLabel" Grid.Row="3" Style="{StaticResource CaptionLabelStyle}" />
+        <Grid Grid.Row="4" RowDefinitions="Auto,Auto,*" ColumnDefinitions="*,*" ColumnSpacing="8" RowSpacing="4">
+            <Label x:Name="LeftTitle" FontAttributes="Bold" LineBreakMode="TailTruncation" />
+            <Label x:Name="RightTitle" Grid.Column="1" FontAttributes="Bold" LineBreakMode="TailTruncation" />
+            <Label x:Name="LeftNote" Grid.Row="1" Style="{StaticResource CaptionLabelStyle}" />
+            <Label x:Name="RightNote" Grid.Row="1" Grid.Column="1" Style="{StaticResource CaptionLabelStyle}" />
+            <Editor x:Name="LeftText" Grid.Row="2" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}"
+                    SemanticProperties.Description="Left capture" />
+            <Editor x:Name="RightText" Grid.Row="2" Grid.Column="1" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}"
+                    SemanticProperties.Description="Right capture" />
+            <Editor x:Name="UnifiedText" Grid.Row="2" Grid.ColumnSpan="2" IsVisible="False" IsReadOnly="True"
+                    Style="{StaticResource CodeEditorStyle}" SemanticProperties.Description="Unified comparison" />
+        </Grid>
+    </Grid>
+</ContentPage>

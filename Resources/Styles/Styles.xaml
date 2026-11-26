@@ -23,33 +23,33 @@
 
     <!-- Base styles -->
     <Style TargetType="ContentPage">
-        <Setter Property="Background" Value="{StaticResource BaseBackgroundBrush}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource WindowLight}, Dark={StaticResource WindowDark}}" />
         <Setter Property="Padding" Value="0" />
     </Style>
 
     <Style TargetType="Entry">
         <Setter Property="FontFamily" Value="{StaticResource PrimaryFont}" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="TextColor" Value="{StaticResource TextPrimaryColor}" />
-        <Setter Property="PlaceholderColor" Value="{StaticResource TextSecondaryColor}" />
-        <Setter Property="Background" Value="{StaticResource InputBackgroundBrush}" />
-        <Setter Property="HeightRequest" Value="38" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ForegroundLight}, Dark={StaticResource ForegroundDark}}" />
+        <Setter Property="PlaceholderColor" Value="{AppThemeBinding Light={StaticResource MutedLight}, Dark={StaticResource MutedDark}}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}" />
+        <Setter Property="HeightRequest" Value="34" />
     </Style>
 
     <Style TargetType="Editor">
         <Setter Property="FontFamily" Value="{StaticResource PrimaryFont}" />
         <Setter Property="FontSize" Value="12" />
-        <Setter Property="TextColor" Value="{StaticResource TextPrimaryColor}" />
-        <Setter Property="Background" Value="{StaticResource InputBackgroundBrush}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ForegroundLight}, Dark={StaticResource ForegroundDark}}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}" />
         <Setter Property="AutoSize" Value="TextChanges" />
     </Style>
 
     <Style TargetType="Picker">
         <Setter Property="FontFamily" Value="{StaticResource PrimaryFont}" />
         <Setter Property="FontSize" Value="13" />
-        <Setter Property="TextColor" Value="{StaticResource TextPrimaryColor}" />
-        <Setter Property="Background" Value="{StaticResource InputBackgroundBrush}" />
-        <Setter Property="HeightRequest" Value="38" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ForegroundLight}, Dark={StaticResource ForegroundDark}}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}" />
+        <Setter Property="HeightRequest" Value="34" />
     </Style>
 
     <Style TargetType="Label" x:Key="HeadlineLabelStyle">
@@ -79,8 +79,8 @@
     <Style TargetType="Editor" x:Key="CodeEditorStyle">
         <Setter Property="FontFamily" Value="{StaticResource MonospaceFont}" />
         <Setter Property="FontSize" Value="12" />
-        <Setter Property="TextColor" Value="{StaticResource TextPrimaryColor}" />
-        <Setter Property="Background" Value="{StaticResource InputBackgroundBrush}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ForegroundLight}, Dark={StaticResource ForegroundDark}}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}" />
         <Setter Property="AutoSize" Value="Disabled" />
     </Style>
 
@@ -178,9 +178,9 @@
         <Setter Property="FontSize" Value="13" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderColor" Value="{StaticResource DividerBrush}" />
+        <Setter Property="BorderColor" Value="{AppThemeBinding Light={StaticResource BorderLight}, Dark={StaticResource BorderDark}}" />
         <Setter Property="BorderWidth" Value="1" />
-        <Setter Property="TextColor" Value="{StaticResource TextSecondaryColor}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource MutedLight}, Dark={StaticResource MutedDark}}" />
         <Setter Property="Padding" Value="12,7" />
         <Setter Property="VisualStateManager.VisualStateGroups">
             <Setter.Value>
@@ -188,8 +188,8 @@
                     <VisualStateGroup>
                         <VisualState Name="PointerOver">
                             <VisualState.Setters>
-                                <Setter Property="Background" Value="{StaticResource HoverBrush}" />
-                                <Setter Property="TextColor" Value="{StaticResource TextPrimaryColor}" />
+                                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource BorderDark}}" />
+                                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ForegroundLight}, Dark={StaticResource ForegroundDark}}" />
                             </VisualState.Setters>
                         </VisualState>
                     </VisualStateGroup>
@@ -470,7 +470,7 @@
     <!-- NEW: Modern Tab Button -->
     <Style TargetType="Button" x:Key="ModernTabStyle">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="TextColor" Value="{StaticResource TextSecondaryColor}" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource MutedLight}, Dark={StaticResource MutedDark}}" />
         <Setter Property="FontFamily" Value="{StaticResource PrimaryFont}" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="HeightRequest" Value="34" />
@@ -484,8 +484,8 @@
                     <VisualStateGroup>
                         <VisualState Name="PointerOver">
                             <VisualState.Setters>
-                                <Setter Property="Background" Value="{StaticResource HoverBrush}" />
-                                <Setter Property="TextColor" Value="{StaticResource TextPrimaryColor}" />
+                                <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource BorderDark}}" />
+                                <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ForegroundLight}, Dark={StaticResource ForegroundDark}}" />
                             </VisualState.Setters>
                         </VisualState>
                         <VisualState Name="Selected">
@@ -502,11 +502,10 @@
     </Style>
 
     <!-- NEW: Status Badge for Details Header -->
-    <Style TargetType="Border" x:Key="StatusBadgeStyle" BasedOn="{StaticResource BadgeStyle}">
-        <Setter Property="StrokeThickness" Value="1" />
+    <Style TargetType="Border" x:Key="StatusBadgeStyle">
+        <Setter Property="StrokeThickness" Value="0" />
         <Setter Property="Padding" Value="8,2" />
-        <Setter Property="Background" Value="{StaticResource PanelAltBackgroundBrush}" />
-        <Setter Property="Stroke" Value="{StaticResource DividerBrush}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource SurfaceLight}, Dark={StaticResource SurfaceDark}}" />
         <Setter Property="StrokeShape">
             <Setter.Value>
                 <RoundRectangle CornerRadius="4" />

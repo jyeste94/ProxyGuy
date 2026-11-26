@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ResourceDictionary xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
+    <Color x:Key="WindowLight">#EEF1F5</Color><Color x:Key="WindowDark">#15191F</Color>
+    <Color x:Key="SidebarLight">#F1F4F8</Color><Color x:Key="SidebarDark">#1B2027</Color>
+    <Color x:Key="SurfaceLight">#FFFFFF</Color><Color x:Key="SurfaceDark">#1D232B</Color>
+    <Color x:Key="ElevatedLight">#F4F6FA</Color><Color x:Key="ElevatedDark">#252C36</Color>
+    <Color x:Key="BorderLight">#CCD4DF</Color><Color x:Key="BorderDark">#343D48</Color>
+    <Color x:Key="ForegroundLight">#182331</Color><Color x:Key="ForegroundDark">#E5EAF0</Color>
+    <Color x:Key="MutedLight">#465569</Color><Color x:Key="MutedDark">#A6B2C1</Color>
+    <Color x:Key="AccentLight">#155CAE</Color><Color x:Key="AccentDark">#5294E2</Color>
+    <Color x:Key="SelectedLight">#D4E6FA</Color><Color x:Key="SelectedDark">#24466C</Color>
+    <Color x:Key="SuccessLight">#13633E</Color><Color x:Key="SuccessDark">#57C98D</Color>
+    <Color x:Key="WarningLight">#805508</Color><Color x:Key="WarningDark">#E7B65B</Color>
+    <Color x:Key="ErrorLight">#A2252D</Color><Color x:Key="ErrorDark">#E86B72</Color>
+
+    <Style x:Key="DesktopText" TargetType="Label">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="VerticalTextAlignment" Value="Center" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ForegroundLight}, Dark={StaticResource ForegroundDark}}" />
+        <Setter Property="LineBreakMode" Value="TailTruncation" />
+        <Setter Property="MaxLines" Value="1" />
+    </Style>
+    <Style x:Key="DesktopCaption" TargetType="Label" BasedOn="{StaticResource DesktopText}">
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource MutedLight}, Dark={StaticResource MutedDark}}" />
+    </Style>
+    <Style x:Key="DesktopCell" TargetType="Label" BasedOn="{StaticResource DesktopText}">
+        <Setter Property="Padding" Value="4,0" />
+    </Style>
+    <Style x:Key="DesktopButton" TargetType="Button">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="MinimumHeightRequest" Value="28" />
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource ForegroundLight}, Dark={StaticResource ForegroundDark}}" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}" />
+        <Setter Property="BorderColor" Value="{AppThemeBinding Light={StaticResource BorderLight}, Dark={StaticResource BorderDark}}" />
+        <Setter Property="BorderWidth" Value="1" />
+    </Style>
+    <Style x:Key="ColumnButton" TargetType="Button" BasedOn="{StaticResource DesktopButton}">
+        <Setter Property="BorderWidth" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Padding" Value="4,2" />
+        <Setter Property="FontAttributes" Value="Bold" />
+    </Style>
+    <Style x:Key="DesktopDivider" TargetType="BoxView">
+        <Setter Property="Color" Value="{AppThemeBinding Light={StaticResource BorderLight}, Dark={StaticResource BorderDark}}" />
+    </Style>
+    <Style x:Key="DesktopRow" TargetType="Grid">
+        <Setter Property="VisualStateManager.VisualStateGroups">
+            <VisualStateGroupList><VisualStateGroup Name="CommonStates">
+                <VisualState Name="Normal" />
+                <VisualState Name="Selected"><VisualState.Setters>
+                    <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource SelectedLight}, Dark={StaticResource SelectedDark}}" />
+                </VisualState.Setters></VisualState>
+                <VisualState Name="PointerOver"><VisualState.Setters>
+                    <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}" />
+                </VisualState.Setters></VisualState>
+            </VisualStateGroup></VisualStateGroupList>
+        </Setter>
+    </Style>
+</ResourceDictionary>

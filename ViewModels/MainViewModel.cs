@@ -1,1482 +1,833 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
-using System.ComponentModel;
-using System.Linq;
-using System.Text.Json;
+﻿using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Microsoft.Maui.ApplicationModel;
-using Microsoft.Maui.ApplicationModel.DataTransfer;
-using CommunityToolkit.Maui.Alerts;
-using CommunityToolkit.Maui.Core;
-using ProxyGuy;
-using ProxyGuy.Models;
 using ProxyGuy.Helpers;
+using ProxyGuy.Models;
+using ProxyGuy.Services;
 
 namespace ProxyGuy.ViewModels;
 
 public partial class MainViewModel : ObservableObject
 {
     private readonly ProxyServerService _proxyService;
-    public ProxyGuy.Services.RuleManager RuleManager => ProxyGuy.Services.RuleManager.Instance;
-    public ProxyGuy.Services.ThrottleManager ThrottleManager => ProxyGuy.Services.ThrottleManager.Instance;
-    private readonly ObservableCollection<RequestItem> _requests = new();
-    private readonly Dictionary<long, RequestItem> _requestItems = new();
-    private readonly Dictionary<long, RequestInfo> _requestLookup = new(); // Key is RequestInfo.Sequence
-    private readonly HashSet<string> _knownDomains = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, DomainEntry> _domainEntries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly TrafficSession _session;
+    private readonly BodyStorage _bodies;
+    private readonly CancellationTokenSource _shutdown = new();
+    private Dictionary<long, RequestItem> _rows = [];
+    private readonly Dictionary<string, DomainEntry> _domains = new(StringComparer.Ordinal);
+    private static UiPreferences Workspace => UiPreferences.Current;
+    private FilterRequest? _requestedFilter;
+    private TrafficOrder _order = new("ID", false);
+    private Task? _projection;
+    private int _retained, _active, _domainCount;
+    private long _evicted;
+    private long _coalesced;
+    private double _lastUiMs;
     private bool _initialized;
-    
-    private const int MaxTrackedRequests = 500;
-    private const int MaxPrettyChars = 200_000;
-    private const int MaxDomainEntries = 200;
-    private const int PageSize = 100;
-    private int _visibleLimit = PageSize;
+    private TrafficOrder _displayOrder = new("ID", false);
+    private bool _updatingSelection;
 
-    private bool _operationInProgress;
-    private bool _detailsLoading;
-    private bool _isBusy;
-    private CancellationTokenSource? _detailsCts;
-    private int _refreshVersion;
-    private int _prettyVersion;
-    private bool _isUpdatingDomains;
-    private bool _restoringSelectedDomain;
-    private string? _selectedDomainKey;
-    private int _domainRefreshScheduled;
-    private int _captureFlushScheduled;
-    private bool _captureFlushInProgress;
-    private bool _suppressStatusSummary;
-    private readonly Queue<RequestInfo> _capturedQueue = new();
-    private readonly object _capturedQueueLock = new();
-
-    private const int CaptureFlushDelayMs = 33;
-    private const int CaptureBatchSize = 180;
-    private const int MaxPendingCaptureEvents = 4000;
-    private const int MaxClipboardChars = 120_000;
-
+    public RequestInspectorViewModel Inspector { get; } = new();
+    public RequestInspectorViewModel SecondaryInspector { get; } = new();
+    public ThrottleManager ThrottleManager => ThrottleManager.Instance;
+    public ObservableCollection<DomainEntry> VisibleDomains { get; } = [];
+    public ObservableCollection<string> SavedFilterNames { get; } = [];
+    public IList<object> SelectedRequests { get; private set; } = [];
+    public string[] Sources { get; } = ["All Traffic", "HTTP", "HTTPS", "Active", "Errors", "Pinned"];
+    public string[] MethodOptions { get; } = ["All", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+    public string[] StatusOptions { get; } = ["All", "Successful", "Redirects", "Errors", "Pending", "1xx", "2xx", "3xx", "4xx", "5xx"];
+    public string[] TimeRangeOptions { get; } = ["All", "Last 5m", "Last 15m", "Last 1h", "Today"];
+    public int[] RetentionOptions { get; } = [10_000, 50_000, 100_000];
+    public string[] InspectorLayouts { get; } = ["Bottom", "Right", "Expanded", "Hidden"];
+    public string[] InspectorModes { get; } = ["Single", "Side by side", "Stacked"];
+    public bool SupportsSystemProxy => OperatingSystem.IsWindows();
     public event Action? FocusSidebarFilterRequested;
+    public event Action? FocusTrafficFilterRequested;
+    public event Action<bool>? JumpRequested;
+    public event Action? RequestsAppended;
+    public event Action? RestoreSelectionRequested;
 
-    public ReadOnlyObservableCollection<RequestItem> Requests { get; }
-    public ObservableRangeCollection<RequestItem> VisibleRequests { get; } = new();
-    public ObservableCollection<HeaderEntry> RequestHeaders { get; } = new();
-    public ObservableCollection<HeaderEntry> ResponseHeaders { get; } = new();
-    public ObservableCollection<string> RecentDomains { get; } = new();
-    public ObservableCollection<DomainEntry> VisibleDomains { get; } = new();
+    [ObservableProperty] private ObservableCollection<RequestItem> visibleRequests = [];
+    [ObservableProperty] private RequestItem? currentRequest;
+    [ObservableProperty] private DomainEntry? selectedDomain;
+    [ObservableProperty] private string? selectedDomainKey;
+    [ObservableProperty] private string selectedSource = "All Traffic";
+    [ObservableProperty] private string filterText = "";
+    [ObservableProperty] private string urlFilter = "";
+    [ObservableProperty] private string methodFilter = "All";
+    [ObservableProperty] private string statusFilter = "All";
+    [ObservableProperty] private string contentTypeFilter = "";
+    [ObservableProperty] private string selectedTimeRange = "All";
+    [ObservableProperty] private string minResponseKb = "";
+    [ObservableProperty] private string maxResponseKb = "";
+    [ObservableProperty] private bool useRegexFilter;
+    [ObservableProperty] private string filterError = "";
+    [ObservableProperty] private string searchProgress = "";
+    [ObservableProperty] private bool showAdvancedFilters;
+    [ObservableProperty] private bool isListening;
+    [ObservableProperty] private bool showWorkspaceSettings;
+    [ObservableProperty] private bool showWorkspaceTools;
+    [ObservableProperty] private string diagnosticsText = "";
+    [ObservableProperty] private bool isRecording = true;
+    [ObservableProperty] private bool isSystemProxyEnabled;
+    [ObservableProperty] private bool takeOverSystemProxy;
+    [ObservableProperty] private string portText = "9090";
+    [ObservableProperty] private bool isBusy = true;
+    [ObservableProperty] private bool canEditProxy;
+    [ObservableProperty] private bool isSidebarCollapsed;
+    [ObservableProperty] private bool isDenseRows;
+    [ObservableProperty] private bool followLive;
+    [ObservableProperty] private int newRequests;
+    [ObservableProperty] private string listeningStatusText = "Stopped";
+    [ObservableProperty] private string statusSummary = "No requests";
+    [ObservableProperty] private string? notice;
+    [ObservableProperty] private string theme = "System";
+    [ObservableProperty] private string inspectorLayout = "Bottom";
+    [ObservableProperty] private string inspectorMode = "Single";
+    [ObservableProperty] private int retentionLimit = TrafficSession.DefaultCapacity;
+    [ObservableProperty] private string retentionAgeMinutes = "";
+    [ObservableProperty] private string memoryBudgetMb = "128";
+    [ObservableProperty] private string bodyQuotaMb = "256";
+    [ObservableProperty] private string? selectedSavedFilter;
 
-    public IReadOnlyList<string> MethodOptions { get; } = new[] { "GET", "POST", "PUT", "DELETE", "PATCH" };
-    public IReadOnlyList<string> StatusOptions { get; } = new[] { "200", "301", "302", "400", "401", "403", "404", "500" };
-    public IReadOnlyList<string> TimeRangeOptions { get; } = new[] { "All", "Last 5m", "Last 15m", "Last 1h", "Today" };
-
-    [ObservableProperty]
-    private bool isListening = true;
-
-    [ObservableProperty]
-    private RequestItem? currentRequest;
-
-    [ObservableProperty]
-    private string filterText = string.Empty;
-    
-    [ObservableProperty]
-    private string? methodFilter;
-
-    [ObservableProperty]
-    private string? statusFilter;
-
-    [ObservableProperty]
-    private bool isSidebarCollapsed;
-
-    [ObservableProperty]
-    private bool isCompactLayout;
-
-    [ObservableProperty]
-    private bool isVeryCompactLayout;
-
-    [ObservableProperty]
-    private bool isDenseRows;
-
-    [ObservableProperty]
-    private DomainEntry? selectedDomain;
-
-    [ObservableProperty]
-    private string selectedTab = "Request";
-
-    [ObservableProperty]
-    private string statusSummary = "0/0 rows selected";
-
-    [ObservableProperty]
-    private string requestBody = string.Empty;
-
-    [ObservableProperty]
-    private string responseBody = string.Empty;
-
-    [ObservableProperty]
-    private string prettyRequestBody = string.Empty;
-
-    [ObservableProperty]
-    private string prettyResponseBody = string.Empty;
-
-    [ObservableProperty]
-    private string listeningStatusText = "Proxyguy | Listening on 127.0.0.1:9090";
-
-    [ObservableProperty]
-    private string urlFilter = string.Empty;
-
-    [ObservableProperty]
-    private bool useRegexFilter;
-
-    [ObservableProperty]
-    private string contentTypeFilter = string.Empty;
-
-    [ObservableProperty]
-    private string selectedTimeRange = "All";
-
-    [ObservableProperty]
-    private string minResponseKb = string.Empty;
-
-    [ObservableProperty]
-    private string maxResponseKb = string.Empty;
-
-    [ObservableProperty]
-    private bool hasMoreItems;
-
-    [ObservableProperty]
-    private string detailSearchText = string.Empty;
-
-    [ObservableProperty]
-    private string detailSearchSummary = string.Empty;
-
-    [ObservableProperty]
-    private double selectedTtfbMs;
-
-    [ObservableProperty]
-    private double selectedTransferMs;
-
-    [ObservableProperty]
-    private double selectedTotalMs;
-
-    [ObservableProperty]
-    private double selectedTtfbRatio;
-
-    [ObservableProperty]
-    private double selectedTransferRatio;
-
-    public string RowDensityText => IsDenseRows ? "Density: Compact" : "Density: Comfortable";
-
-    public bool IsBusy
-    {
-        get => _isBusy;
-        private set => SetProperty(ref _isBusy, value);
-    }
-
-    public MainViewModel(ProxyServerService proxyService)
+    public MainViewModel(ProxyServerService proxyService, TrafficSession session, BodyStorage bodies)
     {
         _proxyService = proxyService;
-        Requests = new ReadOnlyObservableCollection<RequestItem>(_requests);
-        _requests.CollectionChanged += OnRequestsChanged;
-
-        _proxyService.RequestCaptured += OnRequestCaptured;
-        
-        UpdateVisibleDomains();
-        UpdateListeningStatusText(IsListening);
-        IsDenseRows = ProxyGuy.Services.UiPreferences.IsDenseRows;
-        UpdateBusyState();
+        _session = session;
+        _bodies = bodies;
+        SecondaryInspector.ChooseDirectionCommand.Execute("Response");
     }
 
     public async Task InitializeAsync()
     {
-        if (_initialized)
-            return;
-
+        if (_initialized) return;
         _initialized = true;
-        SetOperationInProgress(true);
+        _proxyService.RecoverSystemProxy();
+        Notice = _proxyService.Warning;
+        Notice = await PersistenceService.LoadAsync() ?? Notice;
+        PhpIntegrationManager.Instance.RecoverIntegration();
+        if (_shutdown.IsCancellationRequested) return;
+        LoadWorkspace();
+        IsBusy = false;
+        CanEditProxy = true;
+        QueueFilter(immediate: true);
+        _projection = Task.Run(() => ProjectAsync(_shutdown.Token));
+    }
 
-        try
+    internal void Close()
+    {
+        if (!_shutdown.IsCancellationRequested)
         {
-            if (IsListening && !_proxyService.IsRunning)
-            {
-                await _proxyService.StartAsync();
-            }
-            else if (!IsListening && _proxyService.IsRunning)
-            {
-                _proxyService.Stop();
-            }
+            CaptureWorkspace();
+            _shutdown.Cancel();
+            Interlocked.Exchange(ref _requestedFilter, null)?.Cancel();
+            UpdateInspectors(null);
+            _proxyService.Close();
+            _session.Clear();
+        }
+    }
 
-            IsListening = _proxyService.IsRunning;
-        }
-        finally
-        {
-            SetOperationInProgress(false);
-        }
+    internal async Task ShutDownAsync()
+    {
+        Close();
+        await PersistenceService.SaveAsync();
+        if (_projection != null) await _projection;
+        if (_sessionFileWork != null) await _sessionFileWork;
+        await _bodies.DisposeAsync();
     }
 
     [RelayCommand]
-    private void ExitApplication()
-    {
-        Application.Current?.Quit();
-    }
+    private void ExitApplication() => Application.Current?.Quit();
 
     [RelayCommand]
     private async Task ToggleListening()
     {
-        SetOperationInProgress(true);
-
+        if (IsBusy || _sessionFileCancellation != null) return;
+        IsBusy = true;
+        CanEditProxy = false;
         try
         {
-            if (_proxyService.IsRunning)
-            {
-                _proxyService.Stop();
-                IsListening = false;
-            }
+            if (_proxyService.IsRunning) _proxyService.Stop();
+            else if (int.TryParse(PortText, out var port) && port is >= 1 and <= 65535)
+                await _proxyService.StartAsync(port, TakeOverSystemProxy);
             else
             {
-                await _proxyService.StartAsync();
-                IsListening = true;
+                Notice = "Enter a port from 1 to 65535.";
+                return;
             }
+            Notice = _proxyService.Warning;
+        }
+        catch (Exception ex)
+        {
+            Notice = "Proxy operation failed. See diagnostics.";
+            CrashLogger.Log("Proxy lifecycle", ex);
         }
         finally
         {
-            SetOperationInProgress(false);
+            IsListening = _proxyService.IsRunning;
+            IsSystemProxyEnabled = _proxyService.IsSystemProxyEnabled;
+            IsBusy = false;
+            CanEditProxy = !IsListening;
+            UpdateListeningStatus();
         }
     }
 
     [RelayCommand]
-    private void Clear()
+    private void ToggleRecording() => IsRecording = !IsRecording;
+
+    partial void OnIsRecordingChanged(bool value)
     {
-        CancelDetailsLoad();
-        Interlocked.Increment(ref _prettyVersion);
-        _visibleLimit = PageSize;
-        Interlocked.Exchange(ref _domainRefreshScheduled, 0);
-        Interlocked.Exchange(ref _captureFlushScheduled, 0);
-        _captureFlushInProgress = false;
-        lock (_capturedQueueLock)
-        {
-            _capturedQueue.Clear();
-        }
-        
-        // Clear local state
-        lock (_requests)
-        {
-            _requests.Clear();
-            _requestItems.Clear();
-            _requestLookup.Clear();
-        }
-        VisibleRequests.Clear();
-        _knownDomains.Clear();
-        _domainEntries.Clear();
-        RecentDomains.Clear();
-        VisibleDomains.Clear();
-        HasMoreItems = false;
-        
-        RequestHeaders.Clear();
-        ResponseHeaders.Clear();
-        RequestBody = string.Empty;
-        ResponseBody = string.Empty;
-        PrettyRequestBody = string.Empty;
-        PrettyResponseBody = string.Empty;
-        DetailSearchText = string.Empty;
-        DetailSearchSummary = string.Empty;
-        SelectedTtfbMs = 0;
-        SelectedTransferMs = 0;
-        SelectedTotalMs = 0;
-        SelectedTtfbRatio = 0;
-        SelectedTransferRatio = 0;
-        CurrentRequest = null;
-        _selectedDomainKey = null;
+        _session.Recording = value;
+        UpdateListeningStatus();
+    }
+
+    private void UpdateListeningStatus() => ListeningStatusText = !IsListening ? "Stopped" :
+        $"{(IsRecording ? "Recording" : "Recording paused")} · 127.0.0.1:{_proxyService.Port} · {(IsSystemProxyEnabled ? "System proxy" : "Manual proxy")}";
+
+    [RelayCommand]
+    private async Task Clear()
+    {
+        var page = Shell.Current?.CurrentPage;
+        if (page != null && !await page.DisplayAlert("Clear session?", "Remove all retained requests and bodies, including pins.", "Clear", "Cancel")) return;
+        CancelExport();
+        CancelOpenSession();
+        if (_sessionFileWork != null) await _sessionFileWork;
+        _session.Clear();
+        SetSelection([]);
+        _rows.Clear();
+        VisibleRequests = [];
+        SelectedDomainKey = null;
         SelectedDomain = null;
-        BodyStorage.ClearAll();
-        
-        UpdateStatusSummary();
-        SetDetailLoading(false);
+        NewRequests = 0;
+        QueueFilter(immediate: true);
     }
-    
-    // SaveRequest removed - implemented in MainViewModel.Save.cs
 
+    [RelayCommand] private void ToggleSidebar() => IsSidebarCollapsed = !IsSidebarCollapsed;
+    [RelayCommand] private void ToggleRowDensity() => IsDenseRows = !IsDenseRows;
+    [RelayCommand] private void FocusSidebarFilter() { IsSidebarCollapsed = false; FocusSidebarFilterRequested?.Invoke(); }
+    [RelayCommand] private void FocusTrafficFilter() => FocusTrafficFilterRequested?.Invoke();
     [RelayCommand]
-    private void SelectRequest(RequestItem? item)
+    private void ToggleSettings()
     {
-        if (item == null)
-            return;
-
-        CurrentRequest = item;
+        ShowWorkspaceTools = false;
+        ShowWorkspaceSettings = !ShowWorkspaceSettings;
     }
 
     [RelayCommand]
-    private void ToggleSidebar()
+    private void ToggleTools()
     {
-        IsSidebarCollapsed = !IsSidebarCollapsed;
+        ShowWorkspaceSettings = false;
+        ShowWorkspaceTools = !ShowWorkspaceTools;
+        if (ShowWorkspaceTools) UpdateDiagnostics();
     }
 
-    [RelayCommand]
-    private void ToggleRowDensity()
-    {
-        IsDenseRows = !IsDenseRows;
-    }
+    private void UpdateDiagnostics() =>
+        DiagnosticsText = $"Last UI apply: {_lastUiMs:F1} ms · {_coalesced:N0} coalesced revisions · {_bodies.ReservedBytes / 1048576d:F1} MiB body disk";
+    [RelayCommand] private void ToggleAdvancedFilters() => ShowAdvancedFilters = !ShowAdvancedFilters;
+    [RelayCommand] private void JumpToFirst() { FollowLive = false; JumpRequested?.Invoke(false); }
+    [RelayCommand] private void JumpToLatest() { NewRequests = 0; JumpRequested?.Invoke(true); }
+    internal TrafficOrder DisplayOrder => _displayOrder;
 
-    [RelayCommand]
-    private void FocusSidebarFilter()
+    partial void OnFollowLiveChanged(bool value)
     {
-        FocusSidebarFilterRequested?.Invoke();
-    }
-
-    [RelayCommand]
-    private void LoadMoreRequests()
-    {
-        var newLimit = Math.Min(_visibleLimit + PageSize, MaxTrackedRequests);
-        if (newLimit == _visibleLimit)
-            return;
-
-        _visibleLimit = newLimit;
-        RefreshVisibleRequests();
-    }
-
-    [RelayCommand]
-    private void SelectTab(string tab)
-    {
-        if (!string.IsNullOrWhiteSpace(tab))
+        if (!value) return;
+        if (_order != new TrafficOrder("ID", false))
         {
-            SelectedTab = tab;
+            _order = new("ID", false);
+            QueueFilter(immediate: true);
         }
+        JumpToLatest();
     }
 
     [RelayCommand]
-    private async Task ShowCertificate()
+    private void SortTraffic(string column)
     {
+        if (string.IsNullOrEmpty(column)) return;
+        _order = new(column, _order.Column == column && !_order.Descending);
+        if (_order != new TrafficOrder("ID", false)) FollowLive = false;
+        QueueFilter(immediate: true);
+    }
+
+    [RelayCommand]
+    private async Task OpenComposer(RequestItem? requested)
+    {
+        var vm = new RequestComposerViewModel(IsListening ? _proxyService.Port : null);
         try
         {
-            CrashLogger.Log("ShowCertificate", "Button clicked - Starting navigation");
-
-            var navigation = Application.Current?.MainPage?.Navigation;
-            if (navigation == null)
-                return;
-
-            var certificatePage = new ProxyGuy.Views.CertificatePage();
-            await navigation.PushModalAsync(certificatePage);
-            
-            CrashLogger.Log("ShowCertificate", "Navigation completed");
+            if ((requested ?? CurrentRequest) is { } row && _session.TryGet(row.Id, out var snapshot))
+                await vm.LoadFromRequestAsync(snapshot);
+            if (Shell.Current?.CurrentPage is { } page)
+                await page.Navigation.PushModalAsync(new Views.RequestComposerPage(vm));
         }
         catch (Exception ex)
         {
-            CrashLogger.Log("MainViewModel.ShowCertificate", ex);
+            Notice = "Could not open the captured request in Composer.";
+            CrashLogger.Log("Composer", ex);
         }
     }
 
     [RelayCommand]
-    private async Task OpenComposer()
+    private async Task ComposeRequest()
     {
-        if (CurrentRequest == null)
-            return;
+        if (Shell.Current?.CurrentPage is { } page)
+            await page.Navigation.PushModalAsync(new Views.RequestComposerPage(new RequestComposerViewModel(IsListening ? _proxyService.Port : null)));
+    }
 
-        if (!_requestLookup.TryGetValue(CurrentRequest.Id, out var info))
-            return;
-
-        try
+    [RelayCommand]
+    private async Task CopyCurl(RequestItem? requested)
+    {
+        if ((requested ?? CurrentRequest) is not { } row || !_session.TryGet(row.Id, out var snapshot)) return;
+        try { await Clipboard.SetTextAsync(await CurlHelper.GenerateCurlAsync(snapshot, _shutdown.Token)); }
+        catch (InvalidOperationException ex) { Notice = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            var navigation = Application.Current?.MainPage?.Navigation;
-            if (navigation == null)
-                return;
-
-            var composerVm = new RequestComposerViewModel();
-            await composerVm.LoadFromRequestAsync(info);
-
-            var page = new ProxyGuy.Views.RequestComposerPage(composerVm);
-            await navigation.PushModalAsync(page);
-        }
-        catch (Exception ex)
-        {
-            CrashLogger.Log("MainViewModel.OpenComposer", ex);
+            Notice = "Captured body no longer available.";
+            CrashLogger.Log("cURL export", ex);
         }
     }
 
     [RelayCommand]
-    private async Task CopyCurl()
+    private async Task CopyUrl(RequestItem? row)
     {
-        if (CurrentRequest == null)
-            return;
-
-        if (!_requestLookup.TryGetValue(CurrentRequest.Id, out var info))
-            return;
-
-        try
-        {
-            var curl = CurlHelper.GenerateCurl(info);
-            if (string.IsNullOrWhiteSpace(curl))
-                return;
-
-            await Clipboard.SetTextAsync(curl);
-            var toast = Toast.Make("Copiado al portapapeles", ToastDuration.Short);
-            await toast.Show();
-        }
-        catch (Exception ex)
-        {
-            CrashLogger.Log("MainViewModel.CopyCurl", ex);
-        }
+        if ((row ?? CurrentRequest) is { } request) await Clipboard.SetTextAsync(request.Url);
     }
 
     [RelayCommand]
-    private async Task CopyRequestBody()
+    private void TogglePin(RequestItem? row)
     {
-        if (CurrentRequest == null) return;
-        if (!_requestLookup.TryGetValue(CurrentRequest.Id, out var info)) return;
-
-        var text = await BodyStorage.LoadBodyAsync(info.RequestBodyPath, info.RequestBody);
-        await CopyTextAsync(text, "Body de request copiado");
+        if ((row ?? CurrentRequest) is { } request && !_session.TogglePin(request.Id))
+            Notice = "Could not pin the request (not retained or pin limit reached).";
     }
 
     [RelayCommand]
-    private async Task CopyResponseBody()
+    private async Task DeleteSelected()
     {
-        if (CurrentRequest == null) return;
-        if (!_requestLookup.TryGetValue(CurrentRequest.Id, out var info)) return;
-
-        var text = await BodyStorage.LoadBodyAsync(info.ResponseBodyPath, info.ResponseBody);
-        await CopyTextAsync(text, "Body de response copiado");
+        var ids = SelectedRequests.OfType<RequestItem>().Select(row => row.Id).ToArray();
+        if (ids.Length == 0) return;
+        var page = Shell.Current?.CurrentPage;
+        if (page != null && !await page.DisplayAlert("Delete selected requests?", $"Remove {ids.Length:N0} requests and their bodies.", "Delete", "Cancel")) return;
+        _session.Remove(ids);
+        SetSelection([]);
     }
 
-    private static async Task CopyTextAsync(string text, string toastMessage)
+    [RelayCommand] private void ShowDomain(DomainEntry? domain) { SelectedSource = "All Traffic"; SelectDomain(domain); }
+
+    [RelayCommand]
+    private async Task CopyDomain(DomainEntry? domain)
     {
-        if (string.IsNullOrEmpty(text))
-            return;
-
-        var truncated = false;
-        if (text.Length > MaxClipboardChars)
-        {
-            text = text[..MaxClipboardChars];
-            truncated = true;
-        }
-
-        await Clipboard.SetTextAsync(text);
-        var message = truncated ? $"{toastMessage} (recortado por tamano)" : toastMessage;
-        var toast = Toast.Make(message, ToastDuration.Short);
-        await toast.Show();
+        if ((domain?.Name ?? SelectedDomainKey) is { } host) await Clipboard.SetTextAsync(host);
     }
 
-    partial void OnFilterTextChanged(string value) => UpdateVisibleDomains();
-    
-    partial void OnMethodFilterChanged(string? value)
-    {
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
-    }
-    
-    partial void OnStatusFilterChanged(string? value)
-    {
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
-    }
+    [RelayCommand] private void EnableDomainSsl(DomainEntry? domain) => SetDomainSsl(domain, true);
+    [RelayCommand] private void DisableDomainSsl(DomainEntry? domain) => SetDomainSsl(domain, false);
 
-    partial void OnUrlFilterChanged(string value)
+    private void SetDomainSsl(DomainEntry? domain, bool enabled)
     {
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
+        if (domain == null || !Uri.TryCreate("https://" + domain.Name, UriKind.Absolute, out var uri) || uri.IdnHost.Contains(':')) return;
+        var host = uri.IdnHost;
+        var manager = SslManager.Instance;
+        var rule = manager.Rules.FirstOrDefault(r => string.Equals(r.HostPattern, host, StringComparison.OrdinalIgnoreCase));
+        if (rule != null) rule.IsEnabled = enabled;
+        else if (enabled) manager.AddRule(host);
+        if (!enabled && manager.ShouldDecrypt(host))
+            Notice = "A matching wildcard SSL rule is still enabled.";
     }
 
-    partial void OnUseRegexFilterChanged(bool value)
+    [RelayCommand]
+    private void ToggleFavorite(DomainEntry? domain)
     {
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
+        domain ??= SelectedDomain;
+        if (domain == null) return;
+        if (!Workspace.Favorites.Remove(domain.Name)) Workspace.Favorites.Add(domain.Name);
+        domain.IsFavorite = Workspace.Favorites.Contains(domain.Name);
+        if (!domain.IsFavorite && domain.Count == 0) _domains.Remove(domain.Name);
+        UpdateDomainVisibility();
     }
 
-    partial void OnContentTypeFilterChanged(string value)
+    [RelayCommand]
+    private async Task ClearDomain(DomainEntry? domain)
     {
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
+        var key = domain?.Name ?? SelectedDomainKey;
+        if (key == null || Shell.Current?.CurrentPage is not { } page) return;
+        if (!await page.DisplayAlert("Clear domain?", $"Remove all requests for {key}.", "Clear", "Cancel")) return;
+        _session.Remove(_session.Snapshot().Where(info => info.Domain == key).Select(info => info.Sequence));
     }
 
-    partial void OnSelectedTimeRangeChanged(string value)
+    [RelayCommand]
+    private async Task SaveFilter()
     {
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
+        if (string.IsNullOrWhiteSpace(UrlFilter) || Shell.Current?.CurrentPage is not { } page) return;
+        var query = UrlFilter;
+        var name = (await page.DisplayPromptAsync("Save search", "Name for this search", maxLength: 80))?.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (!Workspace.SavedFilters.ContainsKey(name)) SavedFilterNames.Add(name);
+        Workspace.SavedFilters[name] = query;
     }
 
-    partial void OnMinResponseKbChanged(string value)
+    [RelayCommand]
+    private void ClearFilters()
     {
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
+        UrlFilter = ContentTypeFilter = MinResponseKb = MaxResponseKb = "";
+        MethodFilter = StatusFilter = SelectedTimeRange = "All";
+        UseRegexFilter = false;
+        SelectedSource = "All Traffic";
+        SelectDomain(null);
     }
 
-    partial void OnMaxResponseKbChanged(string value)
+    partial void OnSelectedSavedFilterChanged(string? value)
     {
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
+        if (value == null || !Workspace.SavedFilters.TryGetValue(value, out var query)) return;
+        UseRegexFilter = false;
+        UrlFilter = query;
+        SelectedSavedFilter = null;
     }
 
-    partial void OnDetailSearchTextChanged(string value)
+    partial void OnSelectedSourceChanged(string value)
     {
-        UpdateDetailSearchSummary();
-    }
-
-    partial void OnSelectedTabChanged(string value)
-    {
-        if (string.Equals(value, "Pretty", StringComparison.OrdinalIgnoreCase))
-        {
-            EnsurePrettyBodiesForCurrentRequest();
-        }
-    }
-
-    partial void OnIsDenseRowsChanged(bool value)
-    {
-        ProxyGuy.Services.UiPreferences.IsDenseRows = value;
-        OnPropertyChanged(nameof(RowDensityText));
-    }
-
-    partial void OnCurrentRequestChanged(RequestItem? value)
-    {
-        CancelDetailsLoad();
-        Interlocked.Increment(ref _prettyVersion);
-
-        if (value == null || !_requestLookup.TryGetValue(value.Id, out var info))
-        {
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                RequestHeaders.Clear();
-                ResponseHeaders.Clear();
-                RequestBody = string.Empty;
-                ResponseBody = string.Empty;
-                PrettyRequestBody = string.Empty;
-                PrettyResponseBody = string.Empty;
-                DetailSearchSummary = string.Empty;
-                SelectedTtfbMs = 0;
-                SelectedTransferMs = 0;
-                SelectedTotalMs = 0;
-                SelectedTtfbRatio = 0;
-                SelectedTransferRatio = 0;
-                UpdateStatusSummary();
-                SetDetailLoading(false);
-            });
-            return;
-        }
-
-        var cts = new CancellationTokenSource();
-        _detailsCts = cts;
-        SetDetailLoading(true);
-
-        Task.Run(async () =>
-        {
-            try
-            {
-                cts.Token.ThrowIfCancellationRequested();
-
-                var requestHeaders = info.RequestHeaders
-                    .Select(header => new HeaderEntry { Key = header.Key, Value = header.Value })
-                    .ToList();
-
-                var responseHeaders = info.ResponseHeaders
-                    .Select(header => new HeaderEntry { Key = header.Key, Value = header.Value })
-                    .ToList();
-
-                var requestBody = await BodyStorage.LoadBodyAsync(info.RequestBodyPath, info.RequestBody);
-                var responseBody = await BodyStorage.LoadBodyAsync(info.ResponseBodyPath, info.ResponseBody);
-
-                await MainThread.InvokeOnMainThreadAsync(() =>
-                {
-                    if (cts.IsCancellationRequested || _detailsCts != cts)
-                        return;
-
-                    RequestHeaders.Clear();
-                    foreach (var header in requestHeaders) RequestHeaders.Add(header);
-
-                    ResponseHeaders.Clear();
-                    foreach (var header in responseHeaders) ResponseHeaders.Add(header);
-
-                    RequestBody = requestBody;
-                    ResponseBody = responseBody;
-                    PrettyRequestBody = string.Empty;
-                    PrettyResponseBody = string.Empty;
-                    UpdateTimingMetrics(info);
-                    UpdateDetailSearchSummary();
-                    if (string.Equals(SelectedTab, "Pretty", StringComparison.OrdinalIgnoreCase))
-                    {
-                        EnsurePrettyBodiesForCurrentRequest();
-                    }
-                    UpdateStatusSummary();
-                    SetDetailLoading(false);
-                });
-            }
-            catch (OperationCanceledException)
-            {
-                // Selection changed before details completed.
-            }
-            catch (Exception ex)
-            {
-                CrashLogger.Log("MainViewModel.LoadRequestDetails", ex);
-                await MainThread.InvokeOnMainThreadAsync(() =>
-                {
-                    if (_detailsCts != cts) return;
-                    SetDetailLoading(false);
-                });
-            }
-            finally
-            {
-                if (ReferenceEquals(_detailsCts, cts))
-                    CancelDetailsLoad();
-            }
-        }, cts.Token);
-    }
-
-    partial void OnIsListeningChanged(bool value)
-    {
-        UpdateListeningStatusText(value);
-    }
-
-    private void OnRequestCaptured(object? sender, RequestInfo info)
-    {
-        lock (_capturedQueueLock)
-        {
-            if (_capturedQueue.Count >= MaxPendingCaptureEvents)
-            {
-                _capturedQueue.Dequeue();
-            }
-            _capturedQueue.Enqueue(info);
-        }
-
-        ScheduleCapturedFlush();
-    }
-
-    private void ScheduleCapturedFlush()
-    {
-        if (Interlocked.Exchange(ref _captureFlushScheduled, 1) == 1)
-        {
-            return;
-        }
-
-        Task.Run(async () =>
-        {
-            await Task.Delay(CaptureFlushDelayMs).ConfigureAwait(false);
-            MainThread.BeginInvokeOnMainThread(FlushCapturedQueue);
-        });
-    }
-
-    private void FlushCapturedQueue()
-    {
-        if (_captureFlushInProgress)
-            return;
-
-        _captureFlushInProgress = true;
-        Interlocked.Exchange(ref _captureFlushScheduled, 0);
-
-        try
-        {
-            var batch = new List<RequestInfo>(CaptureBatchSize);
-            lock (_capturedQueueLock)
-            {
-                while (_capturedQueue.Count > 0 && batch.Count < CaptureBatchSize)
-                {
-                    batch.Add(_capturedQueue.Dequeue());
-                }
-            }
-
-            if (batch.Count == 0)
-                return;
-
-            var coalescedOrder = new List<long>(batch.Count);
-            var coalesced = new Dictionary<long, RequestInfo>(batch.Count);
-            foreach (var info in batch)
-            {
-                if (!coalesced.ContainsKey(info.Sequence))
-                {
-                    coalescedOrder.Add(info.Sequence);
-                }
-                coalesced[info.Sequence] = info;
-            }
-
-            _suppressStatusSummary = true;
-            try
-            {
-                foreach (var sequence in coalescedOrder)
-                {
-                    try
-                    {
-                        AddOrUpdateRequest(coalesced[sequence]);
-                    }
-                    catch (Exception ex)
-                    {
-                        CrashLogger.Log("MainViewModel.FlushCapturedQueue", ex);
-                    }
-                }
-            }
-            finally
-            {
-                _suppressStatusSummary = false;
-            }
-
-            UpdateStatusSummary();
-        }
-        finally
-        {
-            _captureFlushInProgress = false;
-        }
-
-        bool hasMore;
-        lock (_capturedQueueLock)
-        {
-            hasMore = _capturedQueue.Count > 0;
-        }
-
-        if (hasMore)
-        {
-            ScheduleCapturedFlush();
-        }
-    }
-
-    private void AddOrUpdateRequest(RequestInfo info)
-    {
-        _requestLookup[info.Sequence] = info;
-
-        if (_requestItems.TryGetValue(info.Sequence, out var existingItem))
-        {
-            UpdateItemFromInfo(existingItem, info);
-
-            var shouldDisplay = ShouldDisplay(existingItem);
-            var existingVisibleIndex = VisibleRequests.IndexOf(existingItem);
-            if (shouldDisplay && existingVisibleIndex < 0)
-            {
-                AddToVisible(existingItem);
-            }
-            else if (!shouldDisplay && existingVisibleIndex >= 0)
-            {
-                VisibleRequests.RemoveAt(existingVisibleIndex);
-            }
-            
-            if (CurrentRequest == existingItem && !info.IsActive)
-            {
-                OnCurrentRequestChanged(existingItem);
-            }
-        }
-        else
-        {
-            var item = MapToRequestItem(info);
-            lock (_requests)
-            {
-                _requestItems[info.Sequence] = item;
-                _requests.Insert(0, item);
-                IncrementDomainCount(info.Domain);
-                TrimRequestCollections();
-            }
-
-            if (ShouldDisplay(item))
-            {
-                AddToVisible(item);
-            }
-
-            HasMoreItems = _requests.Count > _visibleLimit;
-            // EnsureCurrentRequestIsVisible(); // Disabled auto-selection
-        }
-    }
-
-    private void UpdateItemFromInfo(RequestItem item, RequestInfo info)
-    {
-        var duration = info.Duration.HasValue ? $"{info.Duration.Value.TotalMilliseconds:F0} ms" : "--";
-        var statusText = string.IsNullOrWhiteSpace(info.Status)
-            ? (info.StatusCode > 0 ? "Completed" : "Pending")
-            : info.Status;
-            
-        var label = info.IsActive ? "ACTIVE" : string.Empty;
-        if (info.StatusCode >= 400)
-            label = $"ERR {info.StatusCode}";
-        else if (string.Equals(statusText, "Completed", StringComparison.OrdinalIgnoreCase) && info.StatusCode == 304)
-            label = "CACHED";
-            
-        item.Status = statusText;
-        item.Code = info.StatusCode > 0 ? info.StatusCode : null;
-        item.Duration = duration;
-        item.RequestLabel = label;
-        item.IsActive = info.IsActive;
-        item.ResponseSizeBytes = info.ResponseSizeBytes;
-        item.ContentType = ExtractContentType(info);
-    }
-
-    private void TrimRequestCollections()
-    {
-        // Assumes lock(_requests) is held by caller if called from AddOrUpdateRequest
-        // But for safety if called elsewhere:
-        // Actually since it's private and only called from AddOrUpdateRequest which locks, is it fine?
-        // AddOrUpdateRequest takes the lock. If I lock again it's reentrant (Monitor supports this).
-        // Best practice: lock here too just in case.
-        // Wait, if I assume caller locks, I should document it.
-        // But AddOrUpdateRequest calls it inside lock.
-        // Let's rely on reentrancy of Monitor (lock) which is standard in C#.
-        lock (_requests)
-        {
-            while (_requests.Count > MaxTrackedRequests)
-            {
-                var removed = _requests[^1];
-                _requests.RemoveAt(_requests.Count - 1);
-                _requestLookup.Remove(removed.Id);
-                _requestItems.Remove(removed.Id);
-                DecrementDomainCount(removed.Host);
-                VisibleRequests.Remove(removed);
-            }
-        }
-    }
-
-    private void TrimVisibleRequests()
-    {
-        var limit = Math.Min(_visibleLimit, MaxTrackedRequests);
-        while (VisibleRequests.Count > limit)
-        {
-            if (SelectedDomain != null)
-            {
-                // Remove oldest when over limit
-                VisibleRequests.RemoveAt(0);
-            }
-            else
-            {
-                VisibleRequests.RemoveAt(VisibleRequests.Count - 1);
-            }
-        }
-    }
-
-    private void AddToVisible(RequestItem item)
-    {
-        if (SelectedDomain != null)
-        {
-            VisibleRequests.Add(item); // append to preserve scroll position when filtering by domain
-        }
-        else
-        {
-            VisibleRequests.Insert(0, item);
-        }
-
-        TrimVisibleRequests();
-    }
-
-    /* 
-    // Auto-selection removed
-    private void EnsureCurrentRequestIsVisible()
-    {
-        if (CurrentRequest != null && !VisibleRequests.Contains(CurrentRequest))
-        {
-            CurrentRequest = VisibleRequests.FirstOrDefault();
-        }
-        else if (CurrentRequest == null && VisibleRequests.Count > 0)
-        {
-            CurrentRequest = VisibleRequests[0];
-        }
-    }
-    */
-
-    private bool ShouldDisplay(RequestItem item)
-    {
-        var now = DateTime.Now;
-        var minBytes = ParseKbToBytes(MinResponseKb);
-        var maxBytes = ParseKbToBytes(MaxResponseKb);
-        var lowerBound = ResolveLowerBound(SelectedTimeRange, now);
-
-        return ShouldDisplay(
-            item,
-            SelectedDomain?.Name,
-            MethodFilter,
-            StatusFilter,
-            UrlFilter,
-            UseRegexFilter,
-            ContentTypeFilter,
-            lowerBound,
-            minBytes,
-            maxBytes);
-    }
-
-    private static bool ShouldDisplay(
-        RequestItem item,
-        string? selectedDomainName,
-        string? methodFilter,
-        string? statusFilter,
-        string? urlFilter,
-        bool useRegexFilter,
-        string? contentTypeFilter,
-        DateTime? lowerBound,
-        long? minResponseBytes,
-        long? maxResponseBytes)
-    {
-        if (!string.IsNullOrWhiteSpace(selectedDomainName) &&
-            !string.Equals(item.Host, selectedDomainName, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrEmpty(methodFilter) &&
-            !string.Equals(item.Method, methodFilter, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrEmpty(statusFilter))
-        {
-             if (item.Code == null || item.Code.ToString() != statusFilter)
-                return false;
-        }
-
-        if (!string.IsNullOrWhiteSpace(urlFilter))
-        {
-            var filterText = urlFilter;
-            var exclude = filterText.StartsWith("!", StringComparison.Ordinal);
-            if (exclude && filterText.Length > 1)
-            {
-                filterText = filterText[1..];
-            }
-
-            bool match;
-            if (useRegexFilter)
-            {
-                try
-                {
-                    match = Regex.IsMatch(item.Url ?? string.Empty, filterText, RegexOptions.IgnoreCase);
-                }
-                catch
-                {
-                    match = true; // invalid regex: do not block items
-                }
-            }
-            else
-            {
-                match = item.Url != null && item.Url.Contains(filterText, StringComparison.OrdinalIgnoreCase);
-            }
-
-            if (!exclude && !match)
-                return false;
-
-            if (exclude && match)
-                return false;
-        }
-
-        if (!string.IsNullOrWhiteSpace(contentTypeFilter))
-        {
-            if (string.IsNullOrWhiteSpace(item.ContentType) ||
-                !item.ContentType.Contains(contentTypeFilter, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-
-        if (lowerBound.HasValue && item.Time < lowerBound.Value)
-        {
-            return false;
-        }
-
-        if (minResponseBytes.HasValue && item.ResponseSizeBytes < minResponseBytes.Value)
-        {
-            return false;
-        }
-
-        if (maxResponseBytes.HasValue && item.ResponseSizeBytes > maxResponseBytes.Value)
-        {
-            return false;
-        }
-
-        return true;
-    }
-
-    private RequestItem MapToRequestItem(RequestInfo info)
-    {
-        var duration = info.Duration.HasValue ? $"{info.Duration.Value.TotalMilliseconds:F0} ms" : "--";
-
-        var statusText = string.IsNullOrWhiteSpace(info.Status)
-            ? (info.StatusCode > 0 ? "Completed" : "Pending")
-            : info.Status;
-
-        var label = info.IsActive ? "ACTIVE" : string.Empty;
-        if (info.StatusCode >= 400)
-        {
-            label = $"ERR {info.StatusCode}";
-        }
-        else if (string.Equals(statusText, "Completed", StringComparison.OrdinalIgnoreCase) && info.StatusCode == 304)
-        {
-            label = "CACHED";
-        }
-
-        return new RequestItem
-        {
-            Id = info.Sequence,
-            Url = info.Url,
-            Method = info.Method,
-            Status = statusText,
-            Code = info.StatusCode > 0 ? info.StatusCode : null,
-            Time = info.Time,
-            Duration = duration,
-            RequestLabel = label,
-            IsActive = info.IsActive,
-            ResponseSizeBytes = info.ResponseSizeBytes,
-            ContentType = ExtractContentType(info),
-            Host = info.Domain
-        };
-    }
-
-    private void TouchDomain(string domain)
-    {
-        if (string.IsNullOrWhiteSpace(domain))
-            return;
-
-        if (_knownDomains.Add(domain))
-        {
-            RecentDomains.Insert(0, domain);
-            while (RecentDomains.Count > MaxDomainEntries)
-            {
-                var removedDomain = RecentDomains[^1];
-                RecentDomains.RemoveAt(RecentDomains.Count - 1);
-                _knownDomains.Remove(removedDomain);
-                _domainEntries.Remove(removedDomain);
-            }
-            return;
-        }
-        // Keep existing domain position stable to avoid selection churn in UI.
-    }
-
-    private void IncrementDomainCount(string domain)
-    {
-        if (string.IsNullOrWhiteSpace(domain))
-            return;
-
-        if (!_domainEntries.TryGetValue(domain, out var entry))
-        {
-            entry = new DomainEntry { Name = domain, Count = 0 };
-            _domainEntries[domain] = entry;
-        }
-        entry.Count++;
-
-        TouchDomain(domain);
-        QueueDomainRefresh();
-    }
-
-    private void DecrementDomainCount(string domain)
-    {
-        if (string.IsNullOrWhiteSpace(domain))
-            return;
-
-        if (_domainEntries.TryGetValue(domain, out var entry))
-        {
-            if (entry.Count <= 1)
-            {
-                _domainEntries.Remove(domain);
-                _knownDomains.Remove(domain);
-                RecentDomains.Remove(domain);
-            }
-            else
-            {
-                entry.Count--;
-            }
-        }
-
-        QueueDomainRefresh();
-    }
-
-    private void RefreshVisibleRequests()
-    {
-        var previousSelection = CurrentRequest;
-        var limit = Math.Min(_visibleLimit, MaxTrackedRequests);
-        var refreshVersion = Interlocked.Increment(ref _refreshVersion);
-        var selectedDomainName = SelectedDomain?.Name;
-        var methodFilter = MethodFilter;
-        var statusFilter = StatusFilter;
-        var urlFilter = UrlFilter;
-        var useRegex = UseRegexFilter;
-        var contentTypeFilter = ContentTypeFilter;
-        var lowerBound = ResolveLowerBound(SelectedTimeRange, DateTime.Now);
-        var minBytes = ParseKbToBytes(MinResponseKb);
-        var maxBytes = ParseKbToBytes(MaxResponseKb);
-        
-        // Run filtering on background thread with snapshot filters.
-        Task.Run(() =>
-        {
-            var newVisible = new List<RequestItem>();
-            var hasMore = false;
-            RequestItem[] snapshot;
-            lock (_requests)
-            {
-               snapshot = _requests.ToArray();
-            }
-
-            var enumerable = selectedDomainName == null ? snapshot.AsEnumerable() : snapshot.Reverse();
-
-            foreach (var item in enumerable)
-            {
-                if (ShouldDisplay(item, selectedDomainName, methodFilter, statusFilter, urlFilter, useRegex, contentTypeFilter, lowerBound, minBytes, maxBytes))
-                {
-                    if (newVisible.Count < limit)
-                    {
-                        newVisible.Add(item);
-                    }
-                    else
-                    {
-                        hasMore = true;
-                        break;
-                    }
-                }
-            }
-
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                if (refreshVersion != _refreshVersion)
-                    return;
-
-                VisibleRequests.ReplaceRange(newVisible);
-                HasMoreItems = hasMore;
-
-                if (VisibleRequests.Count == 0)
-                {
-                    CurrentRequest = null;
-                }
-                else if (previousSelection != null && VisibleRequests.Contains(previousSelection))
-                {
-                    CurrentRequest = previousSelection;
-                }
-                else
-                {
-                    CurrentRequest = null; // Do not auto-select first item
-                }
-
-                UpdateStatusSummary();
-            });
-        });
-    }
-
-    private void QueueDomainRefresh()
-    {
-        if (Interlocked.Exchange(ref _domainRefreshScheduled, 1) == 1)
-        {
-            return;
-        }
-
-        Task.Run(async () =>
-        {
-            await Task.Delay(120).ConfigureAwait(false);
-
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                Interlocked.Exchange(ref _domainRefreshScheduled, 0);
-                UpdateVisibleDomains();
-            });
-        });
-    }
-
-    private void UpdateVisibleDomains()
-    {
-        _isUpdatingDomains = true;
-        try
-        {
-            IEnumerable<string> sourceDomains = RecentDomains;
-
-            if (!string.IsNullOrWhiteSpace(FilterText))
-            {
-                sourceDomains = sourceDomains.Where(domain => domain.Contains(FilterText, StringComparison.OrdinalIgnoreCase));
-            }
-
-            var targetList = sourceDomains
-                .Where(domain => _domainEntries.ContainsKey(domain))
-                .Select(domain => _domainEntries[domain])
-                .ToList();
-            var toRemove = new List<DomainEntry>();
-
-            foreach (var item in VisibleDomains)
-            {
-                if (!targetList.Any(d => string.Equals(d.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
-                {
-                    toRemove.Add(item);
-                }
-            }
-
-            foreach (var item in toRemove)
-            {
-                VisibleDomains.Remove(item);
-            }
-
-            for (int i = 0; i < targetList.Count; i++)
-            {
-                var item = targetList[i];
-                var existingIndex = -1;
-                for (int j = 0; j < VisibleDomains.Count; j++)
-                {
-                    if (string.Equals(VisibleDomains[j].Name, item.Name, StringComparison.OrdinalIgnoreCase))
-                    {
-                        existingIndex = j;
-                        break;
-                    }
-                }
-
-                if (existingIndex < 0)
-                {
-                    VisibleDomains.Insert(i, item);
-                }
-                else
-                {
-                    var existing = VisibleDomains[existingIndex];
-                    if (existing.Count != item.Count)
-                    {
-                        existing.Count = item.Count;
-                    }
-
-                    if (existingIndex != i)
-                    {
-                        VisibleDomains.Move(existingIndex, i);
-                    }
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(_selectedDomainKey))
-            {
-                var match = VisibleDomains.FirstOrDefault(d => string.Equals(d.Name, _selectedDomainKey, StringComparison.OrdinalIgnoreCase));
-                if (match != null && !ReferenceEquals(SelectedDomain, match))
-                {
-                    _restoringSelectedDomain = true;
-                    SelectedDomain = match;
-                    _restoringSelectedDomain = false;
-                }
-                else if (match == null)
-                {
-                    _selectedDomainKey = null;
-                    if (SelectedDomain != null)
-                    {
-                        _restoringSelectedDomain = true;
-                        SelectedDomain = null;
-                        _restoringSelectedDomain = false;
-                    }
-                }
-            }
-        }
-        finally
-        {
-            _isUpdatingDomains = false;
-        }
+        if (value == null) return;
+        SelectDomain(null);
+        QueueFilter(immediate: true);
     }
 
     partial void OnSelectedDomainChanged(DomainEntry? value)
     {
-        if (_restoringSelectedDomain)
-            return;
-
-        if (_isUpdatingDomains)
-        {
-            if (value != null)
-            {
-                _selectedDomainKey = value.Name;
-            }
-            return;
-        }
-
-        _selectedDomainKey = value?.Name;
-
-        _visibleLimit = PageSize;
-        RefreshVisibleRequests();
-    }
-    
-    private void OnRequestsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_suppressStatusSummary)
-            return;
-
-        UpdateStatusSummary();
+        if (!_updatingSelection && value != null) ShowDomain(value);
     }
 
-    private void UpdateStatusSummary()
+    private void SelectDomain(DomainEntry? value)
     {
-        var selectedCount = CurrentRequest != null ? 1 : 0;
-        StatusSummary = $"{selectedCount} sel | {VisibleRequests.Count} visibles | {_requests.Count} total";
+        _updatingSelection = true;
+        SelectedDomainKey = value?.Name;
+        SelectedDomain = value;
+        _updatingSelection = false;
+        QueueFilter(immediate: true);
     }
 
-    private static string ExtractContentType(RequestInfo info)
-    {
-        foreach (var header in info.ResponseHeaders)
-        {
-            if (string.Equals(header.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))
-            {
-                return header.Value ?? string.Empty;
-            }
-        }
+    partial void OnFilterTextChanged(string value) => UpdateDomainVisibility();
+    partial void OnUrlFilterChanged(string value) => QueueFilter();
+    partial void OnUseRegexFilterChanged(bool value) => QueueFilter();
+    partial void OnMethodFilterChanged(string value) => QueueFilter(immediate: true);
+    partial void OnStatusFilterChanged(string value) => QueueFilter(immediate: true);
+    partial void OnContentTypeFilterChanged(string value) => QueueFilter();
+    partial void OnSelectedTimeRangeChanged(string value) => QueueFilter(immediate: true);
+    partial void OnMinResponseKbChanged(string value) => QueueFilter();
+    partial void OnMaxResponseKbChanged(string value) => QueueFilter();
 
-        return string.Empty;
+    internal bool IsProjecting { get; private set; }
+
+    internal void SetSelection(IList<object> selected)
+    {
+        if (IsProjecting) return;
+        var current = selected.OfType<RequestItem>().LastOrDefault();
+        SelectedRequests = selected;
+        CurrentRequest = current;
+        UpdateStatus();
     }
 
-    private static long? ParseKbToBytes(string? value)
+    partial void OnCurrentRequestChanged(RequestItem? value) => UpdateInspectors(GetCurrentSnapshot());
+
+    partial void OnInspectorLayoutChanged(string value) => UpdateInspectors(GetCurrentSnapshot());
+
+    partial void OnInspectorModeChanged(string value)
     {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-
-        var normalized = value.Trim().Replace(',', '.');
-        if (!double.TryParse(normalized, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var kb))
-            return null;
-
-        if (kb < 0)
-            return null;
-
-        return (long)Math.Round(kb * 1024d);
+        if (value != "Single") Inspector.ChooseDirectionCommand.Execute("Request");
+        UpdateInspectors(GetCurrentSnapshot());
     }
 
-    private static DateTime? ResolveLowerBound(string? selectedTimeRange, DateTime now)
+    private RequestInfo? GetCurrentSnapshot() =>
+        CurrentRequest != null && _session.TryGet(CurrentRequest.Id, out var info) ? info : null;
+
+    private void UpdateInspectors(RequestInfo? info)
     {
-        return selectedTimeRange switch
-        {
-            "Last 5m" => now.AddMinutes(-5),
-            "Last 15m" => now.AddMinutes(-15),
-            "Last 1h" => now.AddHours(-1),
-            "Today" => now.Date,
-            _ => null
-        };
+        if (InspectorLayout == "Hidden") info = null;
+        Inspector.Select(info);
+        SecondaryInspector.Select(InspectorMode != "Single" ? info : null);
     }
 
-    private void UpdateDetailSearchSummary()
+    private sealed record FilterRequest(string? Domain, string Source, string Method, string Status, string Query, bool Regex,
+        string ContentType, string TimeRange, string Min, string Max, TrafficOrder Order, long Due, CancellationTokenSource Cancellation,
+        IReadOnlySet<string>? Excluded)
     {
-        if (string.IsNullOrWhiteSpace(DetailSearchText))
-        {
-            DetailSearchSummary = string.Empty;
-            return;
-        }
-
-        var term = DetailSearchText.Trim();
-        var reqBodyMatches = CountMatches(RequestBody, term);
-        var resBodyMatches = CountMatches(ResponseBody, term);
-        var reqHeaderMatches = RequestHeaders.Count(h =>
-            (!string.IsNullOrEmpty(h.Key) && h.Key.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrEmpty(h.Value) && h.Value.Contains(term, StringComparison.OrdinalIgnoreCase)));
-        var resHeaderMatches = ResponseHeaders.Count(h =>
-            (!string.IsNullOrEmpty(h.Key) && h.Key.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrEmpty(h.Value) && h.Value.Contains(term, StringComparison.OrdinalIgnoreCase)));
-
-        var total = reqBodyMatches + resBodyMatches + reqHeaderMatches + resHeaderMatches;
-        if (total == 0)
-        {
-            DetailSearchSummary = "No matches";
-            return;
-        }
-
-        DetailSearchSummary = $"ReqB:{reqBodyMatches} ResB:{resBodyMatches} ReqH:{reqHeaderMatches} ResH:{resHeaderMatches}";
+        public CancellationToken Token { get; } = Cancellation.Token;
+        public void Cancel() { Cancellation.Cancel(); Cancellation.Dispose(); }
+        public TrafficFilter Compile() => new(Domain, Source, Method, Status, Query, Regex, ContentType, TimeRange, Min, Max, Excluded);
     }
 
-    private static int CountMatches(string? source, string term)
+    private void QueueFilter(bool immediate = false)
     {
-        if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(term))
-            return 0;
-
-        var count = 0;
-        var idx = 0;
-        while (true)
-        {
-            idx = source.IndexOf(term, idx, StringComparison.OrdinalIgnoreCase);
-            if (idx < 0)
-                return count;
-
-            count++;
-            idx += term.Length;
-        }
+        if (_shutdown.IsCancellationRequested) return;
+        var next = new FilterRequest(SelectedDomainKey, SelectedSource ?? "All Traffic", MethodFilter ?? "All",
+            StatusFilter ?? "All", UrlFilter ?? "", UseRegexFilter, ContentTypeFilter ?? "", SelectedTimeRange ?? "All",
+            MinResponseKb ?? "", MaxResponseKb ?? "", _order,
+            Environment.TickCount64 + (immediate ? 0 : 150), new CancellationTokenSource(),
+            _excludedAuthorities.Count == 0 ? null : new HashSet<string>(_excludedAuthorities, StringComparer.Ordinal));
+        Interlocked.Exchange(ref _requestedFilter, next)?.Cancel();
+        SearchProgress = "";
     }
 
-    private void EnsurePrettyBodiesForCurrentRequest()
+    private async Task ProjectAsync(CancellationToken stop)
     {
-        if (CurrentRequest == null)
-            return;
-
-        if (!string.IsNullOrEmpty(PrettyRequestBody) || !string.IsNullOrEmpty(PrettyResponseBody))
-            return;
-
-        var requestId = CurrentRequest.Id;
-        var requestBodySnapshot = RequestBody;
-        var responseBodySnapshot = ResponseBody;
-        var version = Interlocked.Increment(ref _prettyVersion);
-
-        Task.Run(() =>
-        {
-            var prettyRequest = BeautifyJson(requestBodySnapshot);
-            var prettyResponse = BeautifyJson(responseBodySnapshot);
-
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                if (version != _prettyVersion)
-                    return;
-
-                if (CurrentRequest == null || CurrentRequest.Id != requestId)
-                    return;
-
-                PrettyRequestBody = prettyRequest;
-                PrettyResponseBody = prettyResponse;
-            });
-        });
-    }
-
-    private void UpdateTimingMetrics(RequestInfo info)
-    {
-        var total = Math.Max(0, info.Duration?.TotalMilliseconds ?? 0);
-        var ttfb = 0d;
-        if (info.ResponseStartedAt.HasValue)
-        {
-            ttfb = Math.Max(0, (info.ResponseStartedAt.Value - info.Time).TotalMilliseconds);
-            if (ttfb > total && total > 0)
-            {
-                ttfb = total;
-            }
-        }
-
-        var transfer = Math.Max(0, total - ttfb);
-
-        SelectedTotalMs = total;
-        SelectedTtfbMs = ttfb;
-        SelectedTransferMs = transfer;
-
-        if (total <= 0)
-        {
-            SelectedTtfbRatio = 0;
-            SelectedTransferRatio = 0;
-            return;
-        }
-
-        SelectedTtfbRatio = Math.Clamp(ttfb / total, 0, 1);
-        SelectedTransferRatio = Math.Clamp(transfer / total, 0, 1);
-    }
-
-    private static string BeautifyJson(string payload)
-    {
-        if (string.IsNullOrWhiteSpace(payload)) return string.Empty;
-        if (payload.Length > MaxPrettyChars)
-        {
-            return payload;
-        }
+        var activeFilter = new TrafficFilter(null, "All Traffic", null, null, "", false, "", "All", "", "");
+        var activeOrder = new TrafficOrder("ID", false);
+        string? authority = null;
+        FilterRequest? processed = null;
+        string error = "";
+        var force = false;
+        var timeRefresh = Environment.TickCount64 + 1000;
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(33));
         try
         {
-            using var document = JsonDocument.Parse(payload);
-            return JsonSerializer.Serialize(document.RootElement, new JsonSerializerOptions
+            while (await timer.WaitForNextTickAsync(stop).ConfigureAwait(false))
             {
-                WriteIndented = true
-            });
+                var request = Volatile.Read(ref _requestedFilter);
+                var tick = Environment.TickCount64;
+                var newFilter = request != null && !ReferenceEquals(request, processed) && request.Due <= tick;
+                if (newFilter)
+                {
+                    processed = request;
+                    try
+                    {
+                        activeFilter = request!.Compile();
+                        activeOrder = request.Order;
+                        authority = request.Domain;
+                        error = "";
+                        force = true;
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or FormatException or NotSupportedException)
+                    {
+                        error = ex.Message;
+                    }
+                }
+                if (activeFilter.ReadsBodies && !ReferenceEquals(request, processed)) continue;
+                if (activeFilter.IsTimeRelative && !activeFilter.ReadsBodies && tick >= timeRefresh)
+                {
+                    force = true;
+                    timeRefresh = tick + 1000;
+                }
+                var change = _session.TakeChanges(force, authority);
+                force = false;
+                if (change == null && !newFilter) continue;
+
+                var matches = new List<RequestInfo>();
+                ObservableCollection<RequestItem>? replacement = null;
+                Dictionary<long, RequestItem>? nextRows = null;
+                var now = DateTime.UtcNow;
+                using var bodySearch = activeFilter.ReadsBodies && request != null
+                    ? CancellationTokenSource.CreateLinkedTokenSource(stop, request.Token) : null;
+                var bodyToken = bodySearch?.Token ?? stop;
+                try
+                {
+                    if (change != null)
+                    {
+                        var progressAt = Environment.TickCount64 + 200;
+                        var examined = 0;
+                        foreach (var entry in change.Changed)
+                        {
+                            if (stop.IsCancellationRequested ||
+                                (newFilter && !ReferenceEquals(request, Volatile.Read(ref _requestedFilter)))) break;
+                            var match = bodySearch == null ? activeFilter.Matches(entry, now) :
+                                await activeFilter.MatchesAsync(entry, now, bodyToken).ConfigureAwait(false);
+                            if (match) matches.Add(entry);
+                            if (bodySearch != null && change.Reset)
+                            {
+                                examined++;
+                                if (Environment.TickCount64 >= progressAt)
+                                {
+                                    await MainThread.InvokeOnMainThreadAsync(() =>
+                                    {
+                                        if (!bodyToken.IsCancellationRequested && ReferenceEquals(_requestedFilter, request))
+                                            SearchProgress = $"Searching bodies · {examined:N0}/{change.Changed.Length:N0}";
+                                    });
+                                    progressAt = Environment.TickCount64 + 200;
+                                }
+                            }
+                        }
+                        if ((newFilter || bodySearch != null) && !ReferenceEquals(request, Volatile.Read(ref _requestedFilter)))
+                        {
+                            force = true;
+                            continue;
+                        }
+                        if (change.Reset)
+                        {
+                            matches.Sort(activeOrder);
+                            nextRows = new(matches.Count);
+                            var items = new List<RequestItem>(matches.Count);
+                            foreach (var snapshot in matches)
+                            {
+                                var row = new RequestItem(snapshot);
+                                nextRows.Add(row.Id, row);
+                                items.Add(row);
+                            }
+                            replacement = new(items);
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (bodyToken.IsCancellationRequested)
+                {
+                    force = true;
+                    continue;
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    error = "Regex timed out. Simplify the pattern.";
+                    activeFilter = new(null, "All Traffic", null, null, "", false, "", "All", "", "");
+                    authority = null;
+                    force = true;
+                    continue;
+                }
+
+                await MainThread.InvokeOnMainThreadAsync(() =>
+                {
+                    if (stop.IsCancellationRequested) return;
+                    FilterError = error;
+                    if (change == null || change.Generation != _session.Generation) return;
+                    if ((newFilter || bodySearch != null) && !ReferenceEquals(request, _requestedFilter)) { force = true; return; }
+                    SearchProgress = "";
+                    var started = Stopwatch.GetTimestamp();
+                    Apply(change, activeOrder, matches, replacement, nextRows);
+                    _displayOrder = activeOrder;
+                    _lastUiMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    if (ShowWorkspaceTools) UpdateDiagnostics();
+                });
+            }
         }
-        catch
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+        catch (Exception ex)
         {
-            return payload;
+            CrashLogger.Log("Traffic projection", ex);
+            MainThread.BeginInvokeOnMainThread(() => Notice = "Traffic display stopped updating. See diagnostics.");
         }
     }
 
-    private void SetOperationInProgress(bool isRunning)
+    private void Apply(TrafficChanges change, TrafficOrder order, List<RequestInfo> matches,
+        ObservableCollection<RequestItem>? replacement, Dictionary<long, RequestItem>? nextRows)
     {
-        if (_operationInProgress == isRunning) return;
-        _operationInProgress = isRunning;
-        UpdateBusyState();
-    }
-    
-    private void UpdateBusyState()
-    {
-        IsBusy = _operationInProgress || _detailsLoading;
+        IsProjecting = true;
+        var selectionChanged = change.Reset;
+        var added = 0;
+        try
+        {
+            if (replacement != null && nextRows != null)
+            {
+                _rows = nextRows;
+                VisibleRequests = replacement;
+            }
+            else
+            {
+                var matched = new HashSet<long>(matches.Count);
+                foreach (var info in matches) matched.Add(info.Sequence);
+                foreach (var id in change.Removed) selectionChanged |= RemoveRow(id, order);
+                foreach (var info in change.Changed)
+                    if (!matched.Contains(info.Sequence)) selectionChanged |= RemoveRow(info.Sequence, order);
+                foreach (var info in matches)
+                {
+                    if (!_rows.TryGetValue(info.Sequence, out var row))
+                    {
+                        row = new(info);
+                        _rows.Add(row.Id, row);
+                        VisibleRequests.Insert(FindRow(info, order), row);
+                        if (info.Revision == 0 || info.Sequence > _lastProjectedId) added++;
+                    }
+                    else
+                    {
+                        var index = FindRow(row.Snapshot, order);
+                        var reorder = order.Compare(row.Snapshot, info) != 0;
+                        if (reorder) VisibleRequests.RemoveAt(index);
+                        row.Apply(info);
+                        if (reorder)
+                        {
+                            VisibleRequests.Insert(FindRow(info, order), row);
+                            selectionChanged |= SelectedRequests.Contains(row);
+                        }
+                    }
+                }
+            }
+            foreach (var info in change.Changed) _lastProjectedId = Math.Max(_lastProjectedId, info.Sequence);
+            if (selectionChanged && SelectedRequests.Count != 0)
+                SelectedRequests = SelectedRequests.OfType<RequestItem>().Select(row => _rows.GetValueOrDefault(row.Id))
+                    .Where(row => row != null).Cast<object>().ToList();
+            if (CurrentRequest is { } current)
+            {
+                if (!_session.TryGet(current.Id, out var selected)) CurrentRequest = null;
+                else if (_rows.TryGetValue(current.Id, out var visible) && !ReferenceEquals(visible, current)) CurrentRequest = visible;
+                else UpdateInspectors(selected);
+            }
+            if (selectionChanged) RestoreSelectionRequested?.Invoke();
+            ApplyDomains(change);
+            _retained = change.Retained;
+            _active = change.Active;
+            _domainCount = change.DomainCount;
+            _evicted = change.Evicted;
+            _coalesced = change.Coalesced;
+            if (added > 0)
+            {
+                if (FollowLive && order == new TrafficOrder("ID", false)) RequestsAppended?.Invoke();
+                else NewRequests += added;
+            }
+            UpdateStatus();
+        }
+        finally { IsProjecting = false; }
     }
 
-    private void UpdateListeningStatusText(bool isListening)
+    private long _lastProjectedId;
+
+    private bool RemoveRow(long id, TrafficOrder order)
     {
-        ListeningStatusText = isListening
-            ? "Proxyguy | Listening on 127.0.0.1:9090"
-            : "Proxyguy | Paused";
+        if (!_rows.Remove(id, out var row)) return false;
+        VisibleRequests.RemoveAt(FindRow(row.Snapshot, order));
+        return SelectedRequests.Contains(row);
     }
 
-    private void CancelDetailsLoad()
+    private int FindRow(RequestInfo info, TrafficOrder order)
     {
-        var existing = Interlocked.Exchange(ref _detailsCts, null);
-        if (existing == null) return;
-        existing.Cancel();
-        existing.Dispose();
+        var left = 0;
+        var right = VisibleRequests.Count;
+        while (left < right)
+        {
+            var mid = left + (right - left) / 2;
+            if (order.Compare(VisibleRequests[mid].Snapshot, info) < 0) left = mid + 1;
+            else right = mid;
+        }
+        return left;
     }
 
-    private void SetDetailLoading(bool isLoading)
+    private void ApplyDomains(TrafficChanges change)
     {
-        if (_detailsLoading == isLoading) return;
-        _detailsLoading = isLoading;
-        UpdateBusyState();
+        if (change.Reset)
+        {
+            var authorities = change.Domains.Select(stats => stats.Authority).ToHashSet(StringComparer.Ordinal);
+            foreach (var key in _domains.Keys.Where(key => !authorities.Contains(key) && !Workspace.Favorites.Contains(key)).ToArray())
+                RemoveDomain(key);
+        }
+        _updatingSelection = true;
+        foreach (var stats in change.Domains)
+        {
+            if (!_domains.TryGetValue(stats.Authority, out var domain))
+            {
+                if (stats.Total == 0) continue;
+                domain = new() { Name = stats.Authority, IsFavorite = Workspace.Favorites.Contains(stats.Authority) };
+                _domains.Add(domain.Name, domain);
+                if (MatchesDomainSearch(domain))
+                    VisibleDomains.Insert(DomainPosition(domain.Name), domain);
+            }
+            if (stats.Total == 0 && !domain.IsFavorite)
+            {
+                RemoveDomain(domain.Name);
+                continue;
+            }
+            domain.Count = stats.Total;
+            domain.Active = stats.Active;
+            domain.Errors = stats.Errors;
+            domain.LastActivity = stats.LastActivity;
+        }
+        _updatingSelection = false;
+        if (SelectedDomain?.Name != SelectedDomainKey && SelectedDomainKey is { } keySelected &&
+            _domains.TryGetValue(keySelected, out var restored) && MatchesDomainSearch(restored))
+        {
+            _updatingSelection = true;
+            SelectedDomain = restored;
+            _updatingSelection = false;
+        }
+    }
+
+    private void RemoveDomain(string key)
+    {
+        _domains.Remove(key);
+        var position = DomainPosition(key);
+        if (position < VisibleDomains.Count && VisibleDomains[position].Name == key) VisibleDomains.RemoveAt(position);
+    }
+
+    private bool MatchesDomainSearch(DomainEntry domain) => domain.Name.Contains(FilterText, StringComparison.OrdinalIgnoreCase);
+
+    private int DomainPosition(string name)
+    {
+        var left = 0;
+        var right = VisibleDomains.Count;
+        while (left < right)
+        {
+            var mid = left + (right - left) / 2;
+            if (string.CompareOrdinal(VisibleDomains[mid].Name, name) < 0) left = mid + 1;
+            else right = mid;
+        }
+        return left;
+    }
+
+    private void UpdateDomainVisibility()
+    {
+        _updatingSelection = true;
+        try
+        {
+            VisibleDomains.Clear();
+            foreach (var item in _domains.Values.Where(MatchesDomainSearch).OrderBy(item => item.Name, StringComparer.Ordinal))
+                VisibleDomains.Add(item);
+            SelectedDomain = VisibleDomains.FirstOrDefault(item => item.Name == SelectedDomainKey);
+        }
+        finally { _updatingSelection = false; }
+    }
+
+    private void UpdateStatus()
+    {
+        StatusSummary = $"{VisibleRequests.Count:N0} visible / {_retained:N0} retained · {SelectedRequests.Count:N0} selected · {_domainCount:N0} domains · {_active:N0} active" +
+            (_evicted > 0 ? $" · {_evicted:N0} evicted" : "");
+    }
+
+    private void LoadWorkspace()
+    {
+        IsDenseRows = Workspace.IsDenseRows;
+        IsSidebarCollapsed = Workspace.SidebarCollapsed;
+        PortText = Workspace.Port.ToString();
+        TakeOverSystemProxy = Workspace.TakeOverSystemProxy;
+        RetentionLimit = Workspace.RetentionLimit;
+        RetentionAgeMinutes = Workspace.RetentionAgeMinutes > 0 ? Workspace.RetentionAgeMinutes.ToString() : "";
+        MemoryBudgetMb = Workspace.MemoryBudgetMb.ToString();
+        BodyQuotaMb = Workspace.BodyQuotaMb.ToString();
+        InspectorLayout = Workspace.InspectorLayout;
+        InspectorMode = Workspace.InspectorMode is "Side by side" or "Stacked" ? Workspace.InspectorMode : "Single";
+        Theme = Workspace.Theme;
+        ApplyTheme();
+        ApplyRetention();
+        foreach (var favorite in Workspace.Favorites) _domains.Add(favorite, new() { Name = favorite, IsFavorite = true });
+        UpdateDomainVisibility();
+        foreach (var name in Workspace.SavedFilters.Keys.Order(StringComparer.OrdinalIgnoreCase)) SavedFilterNames.Add(name);
+    }
+
+    internal void CaptureWorkspace()
+    {
+        if (!_initialized) return;
+        Workspace.IsDenseRows = IsDenseRows;
+        Workspace.SidebarCollapsed = IsSidebarCollapsed;
+        if (int.TryParse(PortText, out var port) && port is >= 1 and <= 65535) Workspace.Port = port;
+        Workspace.TakeOverSystemProxy = TakeOverSystemProxy;
+        Workspace.InspectorLayout = InspectorLayout;
+        Workspace.InspectorMode = InspectorMode;
+        Workspace.Theme = Theme;
+    }
+
+    partial void OnThemeChanged(string value) => ApplyTheme();
+    private void ApplyTheme()
+    {
+        if (Application.Current is { } app)
+            app.UserAppTheme = Theme switch { "Light" => AppTheme.Light, "Dark" => AppTheme.Dark, _ => AppTheme.Unspecified };
+    }
+
+    [RelayCommand]
+    private void ApplyRetention()
+    {
+        if ((!string.IsNullOrWhiteSpace(RetentionAgeMinutes) && (!int.TryParse(RetentionAgeMinutes, out var minutes) || minutes is < 1 or > 10080)) ||
+            !int.TryParse(MemoryBudgetMb, out var memory) || memory is < 16 or > 2048 ||
+            !int.TryParse(BodyQuotaMb, out var quota) || quota is < 8 or > 4096)
+        {
+            Notice = "Retention: age blank or 1–10080 min; memory 16–2048 MiB; body disk quota 8–4096 MiB.";
+            return;
+        }
+        Workspace.RetentionAgeMinutes = int.TryParse(RetentionAgeMinutes, out var age) ? age : 0;
+        Workspace.RetentionLimit = RetentionLimit;
+        Workspace.MemoryBudgetMb = memory;
+        Workspace.BodyQuotaMb = quota;
+        _session.Configure(RetentionLimit, age > 0 ? TimeSpan.FromMinutes(age) : null, memory * 1024L * 1024);
+        _bodies.SetQuota(quota * 1024L * 1024);
     }
 }
 

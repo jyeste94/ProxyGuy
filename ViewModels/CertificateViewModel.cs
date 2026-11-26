@@ -1,12 +1,11 @@
 using System;
 using System.IO;
 using System.Threading;
-using System.Threading.Tasks;
+using System.Text;
 using CommunityToolkit.Maui.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Maui.Controls;
-using Microsoft.Maui.Storage;
 using ProxyGuy.Helpers;
 
 namespace ProxyGuy.ViewModels;
@@ -17,112 +16,113 @@ public partial class CertificateViewModel : ObservableObject
     private bool certificateExists;
 
     [ObservableProperty]
-    private bool certificateInstalled;
+    private string fingerprint = string.Empty;
 
     [ObservableProperty]
     private string statusMessage = string.Empty;
 
-    [ObservableProperty]
-    private string installInstructions = string.Empty;
+    public string InstallInstructions => CertificateHelper.GetInstallationInstructions();
 
-    public CertificateViewModel()
-    {
-        RefreshStatus();
-        InstallInstructions = CertificateHelper.GetInstallationInstructions();
-    }
+    public bool ManagesTrustInApp => OperatingSystem.IsWindows();
+
+    [ObservableProperty]
+    private bool canChangeTrust;
 
     [RelayCommand]
     private void RefreshStatus()
     {
-        CertificateExists = CertificateHelper.CertificateExists();
-        CertificateInstalled = CertificateHelper.IsCertificateInstalled();
-
-        if (!CertificateExists)
+        using var certificate = CertificateHelper.GetPublicCertificate();
+        CertificateExists = certificate is not null;
+        CanChangeTrust = CertificateExists && ManagesTrustInApp;
+        Fingerprint = certificate is null ? string.Empty : CertificateHelper.GetFingerprint(certificate);
+        if (certificate is null)
         {
-            StatusMessage = "Certificado no encontrado. Inicia el proxy para generarlo.";
+            StatusMessage = "Inicia el proxy para cargar o generar el certificado raíz.";
             return;
         }
 
-        StatusMessage = CertificateInstalled
-            ? "Certificado instalado correctamente."
-            : "Certificado generado pero no instalado.";
+        try
+        {
+            StatusMessage = CertificateHelper.IsTrusted(certificate)
+                ? "El sistema confía en este certificado raíz."
+                : "El sistema no confía en este certificado raíz.";
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.Log("CertificateViewModel.RefreshStatus", ex);
+            StatusMessage = "No se pudo comprobar la confianza del sistema. Verifica la huella en el almacén del sistema.";
+        }
     }
 
     [RelayCommand]
-    private async Task ExportCertificate()
+    private Task ExportDer() => ExportPublicCertificateAsync(pem: false);
+
+    [RelayCommand]
+    private Task ExportPem() => ExportPublicCertificateAsync(pem: true);
+
+    private static async Task ExportPublicCertificateAsync(bool pem)
     {
         try
         {
-            var pfxPath = CertificateHelper.GetCertificatePath();
-            if (!File.Exists(pfxPath))
+            using var certificate = CertificateHelper.GetPublicCertificate();
+            if (certificate is null)
             {
-                await ShowAlert("Error", "No se encontro el certificado raiz.");
+                await ShowAlert("Certificado no disponible", "Inicia el proxy para cargar o generar el certificado raíz.");
                 return;
             }
 
-            var tempCer = Path.Combine(FileSystem.CacheDirectory, "ProxyGuy_Root.cer");
-            if (CertificateHelper.ExportCertificateForInstallation(tempCer) == null)
-            {
-                await ShowAlert("Error", "Fallo la exportacion del certificado.");
-                return;
-            }
-
-            await using var stream = File.OpenRead(tempCer);
-            var result = await FileSaver.Default.SaveAsync("ProxyGuy_Root.cer", stream, CancellationToken.None);
-
+            var bytes = pem ? Encoding.ASCII.GetBytes(certificate.ExportCertificatePem() + "\n") : certificate.RawData;
+            using var stream = new MemoryStream(bytes, writable: false);
+            var fileName = pem ? "ProxyGuy_Root.pem" : "ProxyGuy_Root.cer";
+            var result = await FileSaver.Default.SaveAsync(fileName, stream, CancellationToken.None);
             if (result.IsSuccessful)
-            {
-                await ShowAlert("Exito", $"Certificado guardado en: {result.FilePath}");
-            }
+                await ShowAlert("Certificado exportado", $"Certificado público guardado en: {result.FilePath}");
+            else if (result.Exception is not null and not OperationCanceledException)
+                throw result.Exception;
         }
         catch (Exception ex)
         {
-            CrashLogger.Log("CertificateViewModel.ExportCertificate", ex);
-            await ShowAlert("Error", $"Error al exportar: {ex.Message}");
+            CrashLogger.Log("CertificateViewModel.ExportPublicCertificate", ex);
+            await ShowAlert("Error al exportar", ex.Message);
         }
     }
 
     [RelayCommand]
-    private async Task InstallCertificate()
-    {
-        try
-        {
-            var success = CertificateHelper.InstallCertificate();
-            if (!success)
-            {
-                await ShowAlert("Error", "No se pudo instalar. Ejecuta como Administrador o instalalo manualmente.");
-                return;
-            }
-
-            await ShowAlert("Exito", "Certificado instalado en el almacen de confianza.");
-            RefreshStatus();
-        }
-        catch (Exception ex)
-        {
-            CrashLogger.Log("CertificateViewModel.InstallCertificate", ex);
-            await ShowAlert("Error", $"Excepcion: {ex.Message}");
-        }
-    }
+    private Task InstallCertificate() => ChangeTrustAsync(trust: true);
 
     [RelayCommand]
-    private async Task UninstallCertificate()
+    private Task UninstallCertificate() => ChangeTrustAsync(trust: false);
+
+    private async Task ChangeTrustAsync(bool trust)
     {
+        var fingerprint = Fingerprint;
+        var page = Application.Current?.MainPage;
+        if (!CanChangeTrust || page is null)
+            return;
+
+        var confirmed = trust
+            ? await page.DisplayAlert("¿Confiar en el certificado raíz?",
+                "Windows confiará en certificados HTTPS firmados por ProxyGuy para tu usuario. " +
+                "Esto permite inspeccionar el tráfico HTTPS de los hosts de la lista SSL. " +
+                $"Acepta sólo si deseas permitir esta inspección.\n\nSHA-256: {fingerprint}", "Confiar", "Cancelar")
+            : await page.DisplayAlert("¿Retirar la confianza?",
+                $"Se quitará la confianza para tu usuario en este certificado raíz.\n\nSHA-256: {fingerprint}",
+                "Retirar confianza", "Cancelar");
+        if (!confirmed)
+            return;
+
         try
         {
-            var success = CertificateHelper.UninstallCertificate();
-            if (!success)
-            {
-                await ShowAlert("Error", "No se pudo desinstalar.");
-                return;
-            }
-
-            await ShowAlert("Exito", "Certificado eliminado.");
-            RefreshStatus();
+            await CertificateHelper.SetWindowsTrustAsync(fingerprint, trust);
         }
         catch (Exception ex)
         {
-            CrashLogger.Log("CertificateViewModel.UninstallCertificate", ex);
-            await ShowAlert("Error", $"Excepcion: {ex.Message}");
+            CrashLogger.Log("CertificateViewModel.ChangeTrust", ex);
+            await ShowAlert("No se pudo cambiar la confianza", ex.Message);
+        }
+        finally
+        {
+            RefreshStatus();
         }
     }
 

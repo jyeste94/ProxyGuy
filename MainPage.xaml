@@ -2,65 +2,117 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:ProxyGuy.Views.Controls"
-             x:Class="ProxyGuy.MainPage"             >
-
-    <ContentPage.MenuBarItems>
-        <MenuBarItem Text="File">
-            <MenuFlyoutItem Text="Exit" Command="{Binding ExitApplicationCommand}" />
-        </MenuBarItem>
-        <MenuBarItem Text="Tools">
-            <MenuFlyoutItem Text="Focus Filter (Ctrl+F)" Command="{Binding FocusSidebarFilterCommand}" />
-            <MenuFlyoutItem Text="Toggle Density (Ctrl+Shift+D)" Command="{Binding ToggleRowDensityCommand}" />
-            <MenuFlyoutItem Text="Map Local Rules" Command="{Binding NavigateToMapLocalCommand}" />
-            <MenuFlyoutItem Text="SSL Certificates" Command="{Binding NavigateToCertificatesCommand}" />
-            <MenuFlyoutItem Text="SSL Proxying List" Command="{Binding NavigateToSslProxyingCommand}" />
-            <MenuFlyoutItem Text="Breakpoints" Command="{Binding NavigateToBreakpointsCommand}" />
-            <MenuFlyoutItem Text="PHP Integration" Command="{Binding NavigateToPhpIntegrationCommand}" />
-            <MenuFlyoutItem Text="Export Session HAR" Command="{Binding SaveSessionHarCommand}" />
-            <MenuFlyoutItem Text="Export Session Postman" Command="{Binding SaveSessionPostmanCommand}" />
-            <MenuFlyoutItem Text="Throttle: No Throttling" Command="{Binding SetThrottleProfileCommand}" CommandParameter="No Throttling" />
-            <MenuFlyoutItem Text="Throttle: Fast 3G (100ms)" Command="{Binding SetThrottleProfileCommand}" CommandParameter="Fast 3G (100ms)" />
-            <MenuFlyoutItem Text="Throttle: Slow 3G (500ms)" Command="{Binding SetThrottleProfileCommand}" CommandParameter="Slow 3G (500ms)" />
-            <MenuFlyoutItem Text="Throttle: Edge / Bad (2s)" Command="{Binding SetThrottleProfileCommand}" CommandParameter="Edge / Bad (2s)" />
-            <MenuFlyoutItem Text="Throttle: Very Bad (5s)" Command="{Binding SetThrottleProfileCommand}" CommandParameter="Very Bad (5s)" />
-        </MenuBarItem>
-    </ContentPage.MenuBarItems>
-
-    <!-- Root layout split into header/content/status regions -->
-    <Grid RowDefinitions="64,*,Auto" ColumnDefinitions="*">
-        <Grid.Background>
-            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Offset="0.0" Color="{StaticResource PanelAltBackgroundColor}" />
-                <GradientStop Offset="1.0" Color="{StaticResource BaseBackgroundColor}" />
-            </LinearGradientBrush>
-        </Grid.Background>
-
-        <!-- Header Bar replicates Proxyman title area -->
-        <controls:HeaderBar Grid.Row="0" BindingContext="{Binding}" Margin="14,10,14,0" />
-
-        <!-- Main workspace: sidebar + table/details -->
-        <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="14" Padding="14,12,14,10">
-            <controls:Sidebar x:Name="SidebarControl" Grid.Column="0" />
-
-            <Grid x:Name="MainContentGrid" Grid.Column="1" RowDefinitions="*,1.18*" RowSpacing="14">
-                <controls:RequestTable Grid.Row="0" />
-                <controls:DetailsPanel Grid.Row="1" />
+             x:Class="ProxyGuy.MainPage" Title="ProxyGuy" Shell.NavBarIsVisible="False">
+    <Grid RowDefinitions="44,Auto,Auto,*,28" BackgroundColor="{AppThemeBinding Light={StaticResource WindowLight}, Dark={StaticResource WindowDark}}">
+        <controls:HeaderBar />
+        <Grid Grid.Row="1" IsVisible="{Binding ShowWorkspaceSettings}" Padding="12,8" RowDefinitions="Auto,Auto" RowSpacing="4"
+              BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceLight}, Dark={StaticResource SurfaceDark}}">
+            <ScrollView Orientation="Horizontal">
+                <HorizontalStackLayout Spacing="8">
+                    <Label Text="Endpoint" Style="{StaticResource DesktopCaption}" />
+                    <Label Text="127.0.0.1" Style="{StaticResource DesktopText}" />
+                    <Entry WidthRequest="80" Keyboard="Numeric" Text="{Binding PortText}" IsEnabled="{Binding CanEditProxy}"
+                           SemanticProperties.Description="Loopback listening port" />
+                    <CheckBox IsChecked="{Binding TakeOverSystemProxy}" IsEnabled="{Binding CanEditProxy}" IsVisible="{Binding SupportsSystemProxy}"
+                              SemanticProperties.Description="Use ProxyGuy as the Windows system proxy" />
+                    <Label Text="System proxy on start" IsVisible="{Binding SupportsSystemProxy}" Style="{StaticResource DesktopText}" />
+                    <Label Text="Theme" Style="{StaticResource DesktopCaption}" />
+                    <Button Text="System" AutomationId="WorkspaceThemeSystem" Style="{StaticResource DesktopButton}" Clicked="OnThemeClicked" />
+                    <Button Text="Light" AutomationId="WorkspaceThemeLight" Style="{StaticResource DesktopButton}" Clicked="OnThemeClicked" />
+                    <Button Text="Dark" AutomationId="WorkspaceThemeDark" Style="{StaticResource DesktopButton}" Clicked="OnThemeClicked" />
+                    <Label Text="{Binding Theme, StringFormat='({0})'}" Style="{StaticResource DesktopCaption}" />
+                    <Label Text="Inspector" Style="{StaticResource DesktopCaption}" />
+                    <Picker ItemsSource="{Binding InspectorLayouts}" SelectedItem="{Binding InspectorLayout}" WidthRequest="106" />
+                    <Label Text="Messages" Style="{StaticResource DesktopCaption}" />
+                    <Picker ItemsSource="{Binding InspectorModes}" SelectedItem="{Binding InspectorMode}" WidthRequest="120" />
+                    <CheckBox IsChecked="{Binding ExportRedacted}" SemanticProperties.Description="Redact HAR exports" />
+                    <Label Text="Redact HAR (keeps paths)" Style="{StaticResource DesktopText}" />
+                </HorizontalStackLayout>
+            </ScrollView>
+            <ScrollView Grid.Row="1" Orientation="Horizontal">
+                <HorizontalStackLayout Spacing="8">
+                    <Label Text="Retained requests" Style="{StaticResource DesktopCaption}" />
+                    <Picker ItemsSource="{Binding RetentionOptions}" SelectedItem="{Binding RetentionLimit}" WidthRequest="106" />
+                    <Label Text="Max age (min)" Style="{StaticResource DesktopCaption}" />
+                    <Entry WidthRequest="92" Placeholder="Unlimited" Keyboard="Numeric" Text="{Binding RetentionAgeMinutes}" />
+                    <Label Text="Memory (MiB)" Style="{StaticResource DesktopCaption}" />
+                    <Entry WidthRequest="68" Keyboard="Numeric" Text="{Binding MemoryBudgetMb}" />
+                    <Label Text="Disk (MiB)" Style="{StaticResource DesktopCaption}" />
+                    <Entry WidthRequest="68" Keyboard="Numeric" Text="{Binding BodyQuotaMb}" />
+                    <Button Text="Apply retention" Style="{StaticResource DesktopButton}" Command="{Binding ApplyRetentionCommand}" />
+                </HorizontalStackLayout>
+            </ScrollView>
+        </Grid>
+        <Grid Grid.Row="2" IsVisible="{Binding ShowWorkspaceTools}" RowDefinitions="Auto,Auto,Auto" Padding="8,4" RowSpacing="4"
+              BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceLight}, Dark={StaticResource SurfaceDark}}">
+            <ScrollView Orientation="Horizontal">
+                <HorizontalStackLayout Spacing="6">
+                    <Button Text="Root certificate" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToCertificatesCommand}" />
+                    <Button Text="PHP integration" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToPhpIntegrationCommand}" />
+                    <Button Text="Row density" Style="{StaticResource DesktopButton}" Command="{Binding ToggleRowDensityCommand}" />
+                    <Button Text="Compare selected" Style="{StaticResource DesktopButton}" Command="{Binding CompareSelectedCommand}" />
+                    <Label Text="Latency only" Style="{StaticResource DesktopCaption}" Margin="8,0,0,0" />
+                    <Picker ItemsSource="{Binding ThrottleManager.Profiles}" SelectedItem="{Binding ThrottleManager.CurrentProfile}" WidthRequest="150" />
+                    <Button Text="Exit" Style="{StaticResource DesktopButton}" Command="{Binding ExitApplicationCommand}" />
+                </HorizontalStackLayout>
+            </ScrollView>
+            <ScrollView Grid.Row="1" Orientation="Horizontal">
+                <HorizontalStackLayout Spacing="6">
+                    <Button Text="Save session" Style="{StaticResource DesktopButton}" Command="{Binding SaveSessionCommand}" />
+                    <Button Text="Open session" Style="{StaticResource DesktopButton}" Command="{Binding OpenSessionCommand}" />
+                    <Button Text="Import HAR" Style="{StaticResource DesktopButton}" Command="{Binding ImportHarCommand}" />
+                    <Button Text="Cancel import" Style="{StaticResource DesktopButton}" Command="{Binding CancelOpenSessionCommand}" />
+                    <Button Text="Session HAR" Style="{StaticResource DesktopButton}" Command="{Binding SaveSessionHarCommand}" />
+                    <Button Text="Filtered HAR" Style="{StaticResource DesktopButton}" Command="{Binding SaveFilteredHarCommand}" />
+                    <Button Text="Selected HAR" Style="{StaticResource DesktopButton}" Command="{Binding SaveSelectedHarCommand}" />
+                    <Button Text="Postman" Style="{StaticResource DesktopButton}" Command="{Binding SaveSessionPostmanCommand}" />
+                    <Button Text="Session JSON" Style="{StaticResource DesktopButton}" Command="{Binding SaveSessionJsonCommand}" />
+                    <Button Text="Selected raw HTTP" Style="{StaticResource DesktopButton}" Command="{Binding SaveSelectedRawCommand}" />
+                    <Button Text="Cancel export" Style="{StaticResource DesktopButton}" Command="{Binding CancelExportCommand}" />
+                </HorizontalStackLayout>
+            </ScrollView>
+            <Label Grid.Row="2" Text="{Binding DiagnosticsText}" Style="{StaticResource DesktopCaption}" />
+        </Grid>
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="244" /><ColumnDefinition Width="6" /><ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <controls:Sidebar x:Name="SidebarControl" />
+            <BoxView x:Name="SidebarDivider" Grid.Column="1" Style="{StaticResource DesktopDivider}" ToolTipProperties.Text="Drag to resize sources">
+                <BoxView.GestureRecognizers><PanGestureRecognizer PanUpdated="OnSidebarPan" /></BoxView.GestureRecognizers>
+            </BoxView>
+            <Grid Grid.Column="2" x:Name="Panes">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="PaneTop" Height="0.58*" /><RowDefinition x:Name="PaneHorizontalGap" Height="6" /><RowDefinition x:Name="PaneBottom" Height="0.42*" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="PaneLeft" Width="*" /><ColumnDefinition x:Name="PaneVerticalGap" Width="0" /><ColumnDefinition x:Name="PaneRight" Width="0" />
+                </Grid.ColumnDefinitions>
+                <controls:RequestTable x:Name="TableControl" />
+                <BoxView x:Name="BottomDivider" Grid.Row="1" Style="{StaticResource DesktopDivider}" ToolTipProperties.Text="Drag to resize inspector">
+                    <BoxView.GestureRecognizers><PanGestureRecognizer PanUpdated="OnInspectorPan" /></BoxView.GestureRecognizers>
+                </BoxView>
+                <BoxView x:Name="RightDivider" Grid.Column="1" Style="{StaticResource DesktopDivider}" ToolTipProperties.Text="Drag to resize inspector">
+                    <BoxView.GestureRecognizers><PanGestureRecognizer PanUpdated="OnInspectorPan" /></BoxView.GestureRecognizers>
+                </BoxView>
+                <Grid x:Name="InspectorControl" Grid.Row="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="InspectorTop" Height="*" /><RowDefinition x:Name="InspectorRowGap" Height="0" /><RowDefinition x:Name="InspectorBottom" Height="0" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="InspectorLeft" Width="*" /><ColumnDefinition x:Name="InspectorColumnGap" Width="0" /><ColumnDefinition x:Name="InspectorRight" Width="0" />
+                    </Grid.ColumnDefinitions>
+                    <controls:DetailsPanel BindingContext="{Binding Inspector}" />
+                    <BoxView x:Name="InspectorRowDivider" Grid.Row="1" IsVisible="False" Style="{StaticResource DesktopDivider}" ToolTipProperties.Text="Resize message panes">
+                        <BoxView.GestureRecognizers><PanGestureRecognizer PanUpdated="OnMessagePan" /></BoxView.GestureRecognizers>
+                    </BoxView>
+                    <BoxView x:Name="InspectorColumnDivider" Grid.Column="1" IsVisible="False" Style="{StaticResource DesktopDivider}" ToolTipProperties.Text="Resize message panes">
+                        <BoxView.GestureRecognizers><PanGestureRecognizer PanUpdated="OnMessagePan" /></BoxView.GestureRecognizers>
+                    </BoxView>
+                    <controls:DetailsPanel x:Name="SecondaryInspectorControl" BindingContext="{Binding SecondaryInspector}" Grid.Column="2" IsVisible="False" />
+                </Grid>
             </Grid>
         </Grid>
-
-        <controls:StatusBar Grid.Row="2" BindingContext="{Binding}" Margin="14,0,14,10" />
-
-        <Grid Grid.RowSpan="3"
-              BackgroundColor="{StaticResource OverlayScrimColor}"
-              IsVisible="{Binding IsBusy}"
-              InputTransparent="False">
-            <ActivityIndicator IsRunning="{Binding IsBusy}"
-                                Color="White"
-                                WidthRequest="48"
-                                HeightRequest="48"
-                                HorizontalOptions="Center"
-                                VerticalOptions="Center" />
-        </Grid>
-
+        <controls:StatusBar Grid.Row="4" />
     </Grid>
 </ContentPage>

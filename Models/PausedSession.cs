@@ -1,45 +1,65 @@
+using System;
+using System.Threading;
 using System.Threading.Tasks;
-using CommunityToolkit.Mvvm.ComponentModel;
-using Titanium.Web.Proxy.EventArguments;
 
 namespace ProxyGuy.Models;
 
-public partial class PausedSession : ObservableObject
+public sealed class PausedSession
 {
-    public SessionEventArgs SessionArgs { get; }
-    public TaskCompletionSource<bool> CompletionSource { get; }
+    private readonly TaskCompletionSource<PauseResult> _completion =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly string? _originalBody;
 
-    [ObservableProperty]
-    private string url;
+    public string Url { get; }
+    public string Method { get; }
+    public bool CanEditBody => _originalBody is not null;
+    public string? RequestBody { get; set; }
 
-    [ObservableProperty]
-    private string method;
-    
-    // Editable Properties
-    [ObservableProperty]
-    private string requestBody = string.Empty;
+    internal bool IsPending => !_completion.Task.IsCompleted;
+    internal event Action<PausedSession>? Closed;
 
-    // We might need editable headers list too, but let's start with Body for MVP
-    
-    public PausedSession(SessionEventArgs args, TaskCompletionSource<bool> tcs)
+    internal PausedSession(string url, string method, string? body)
     {
-        SessionArgs = args;
-        CompletionSource = tcs;
-        Url = args.HttpClient.Request.Url;
-        Method = args.HttpClient.Request.Method;
-        
-        if (args.HttpClient.Request.HasBody)
-        {
-             // Note: Reading body here might be tricky if not fully read yet.
-             // We rely on 'GetRequestBodyAsString'
-        }
+        Url = url;
+        Method = method;
+        _originalBody = body;
+        RequestBody = body;
     }
 
-    public async Task LoadBodyAsync()
+    internal void Resume()
     {
-        if (SessionArgs.HttpClient.Request.HasBody)
-        {
-            RequestBody = await SessionArgs.GetRequestBodyAsString() ?? string.Empty;
-        }
+        var body = RequestBody ?? string.Empty;
+        var editedBody = CanEditBody && !string.Equals(body, _originalBody, StringComparison.Ordinal)
+            ? body
+            : null;
+        _completion.TrySetResult(new PauseResult(PauseOutcome.Resumed, editedBody));
     }
+
+    internal void Complete(PauseOutcome outcome) => _completion.TrySetResult(new PauseResult(outcome));
+
+    internal async Task<PauseResult> WaitAsync(TimeSpan timeout, CancellationToken stopToken)
+    {
+        using var stopRegistration = stopToken.UnsafeRegister(
+            static state => ((PausedSession)state!).Complete(PauseOutcome.Stopped), this);
+        if (!IsPending)
+            return await _completion.Task.ConfigureAwait(false);
+
+        using var timer = new Timer(
+            static state => ((PausedSession)state!).Complete(PauseOutcome.TimedOut),
+            this, timeout, Timeout.InfiniteTimeSpan);
+        return await _completion.Task.ConfigureAwait(false);
+    }
+
+    internal void NotifyClosed() => Closed?.Invoke(this);
 }
+
+internal enum PauseOutcome
+{
+    Resumed,
+    RuleRemovedOrDisabled,
+    Aborted,
+    TimedOut,
+    Stopped
+}
+
+internal readonly record struct PauseResult(PauseOutcome Outcome, string? EditedBody = null);

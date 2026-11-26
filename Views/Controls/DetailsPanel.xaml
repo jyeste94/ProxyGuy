@@ -1,357 +1,231 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:helpers="clr-namespace:ProxyGuy.Helpers"
              x:Class="ProxyGuy.Views.Controls.DetailsPanel">
-    <Border Style="{StaticResource PanelBorderStyle}" Padding="0">
-        <Grid RowDefinitions="Auto,Auto,Auto,*">
-            <!-- 1. Permanent Summary Header -->
-            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" Padding="14,10" ColumnSpacing="10" Background="{StaticResource PanelAltBackgroundBrush}">
-                 <Grid.Triggers>
-                    <DataTrigger TargetType="Grid" Binding="{Binding CurrentRequest}" Value="{x:Null}">
-                        <Setter Property="IsVisible" Value="False" />
-                    </DataTrigger>
-                </Grid.Triggers>
-                
-                <!-- Method Badge -->
-                <Border Style="{StaticResource StatusBadgeStyle}">
-                    <Label Text="{Binding CurrentRequest.Method}" 
-                           FontFamily="{StaticResource PrimaryFont}" 
-                           FontAttributes="Bold" 
-                           TextColor="{StaticResource TextPrimaryColor}" 
-                           VerticalOptions="Center" />
-                </Border>
-                
-                <!-- URL -->
-                <Label Grid.Column="1" 
-                       Text="{Binding CurrentRequest.Url}" 
-                           FontFamily="{StaticResource PrimaryFont}"
-                           FontSize="13" 
-                           LineBreakMode="TailTruncation"
-                           VerticalOptions="Center" />
-                       
-                <!-- Status Code -->
-                <Border Grid.Column="2" Style="{StaticResource StatusBadgeStyle}">
-                     <Border.Triggers>
-                        <DataTrigger TargetType="Border" Binding="{Binding CurrentRequest.RequestLabel, Converter={StaticResource StringContainsConverter}, ConverterParameter='ERR'}" Value="True">
-                             <Setter Property="Background" Value="{StaticResource DangerSoftBackgroundBrush}" />
-                             <Setter Property="Stroke" Value="{StaticResource DangerSoftBorderBrush}" />
-                        </DataTrigger>
-                         <DataTrigger TargetType="Border" Binding="{Binding CurrentRequest.Status}" Value="Completed">
-                             <Setter Property="Background" Value="{StaticResource SuccessSoftBackgroundBrush}" />
-                             <Setter Property="Stroke" Value="{StaticResource SuccessSoftBorderBrush}" />
-                        </DataTrigger>
-                    </Border.Triggers>
-                    <Label Text="{Binding CurrentRequest.Code}" 
-                           FontFamily="{StaticResource PrimaryFont}"
-                           FontSize="12"
-                           FontAttributes="Bold"
-                           TextColor="{StaticResource TextPrimaryColor}" />
-                </Border>
-                
-                <!-- Duration -->
-                <Label Grid.Column="3" 
-                       Text="{Binding CurrentRequest.Duration}" 
-                       FontSize="12" 
-                       TextColor="{StaticResource TextSecondaryColor}" 
-                       VerticalOptions="Center" />
+    <Border Padding="0" StrokeThickness="0"
+            BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceLight}, Dark={StaticResource SurfaceDark}}">
+        <Grid>
+            <Label Text="Select a request to inspect details"
+                   IsVisible="{Binding HasNoSelection}"
+                   HorizontalOptions="Center"
+                   VerticalOptions="Center"
+                   Style="{StaticResource DesktopCaption}" />
 
-                <Button Grid.Column="4"
-                        Text="Replay"
-                        Style="{StaticResource GhostButtonStyle}"
-                        Command="{Binding OpenComposerCommand}"
-                        Margin="6,0,0,0" />
-                <Button Grid.Column="5"
-                        Text="Copy cURL"
-                        Style="{StaticResource GhostButtonStyle}"
-                        Command="{Binding CopyCurlCommand}"
-                        Margin="6,0,0,0" />
-            </Grid>
-            
-            <BoxView Grid.Row="0" HeightRequest="1" Color="{StaticResource DividerColor}" VerticalOptions="End" />
-
-            <!-- 2. Modern Tab Bar -->
-            <ScrollView Grid.Row="1"
-                        Orientation="Horizontal"
-                        HorizontalScrollBarVisibility="Never"
-                        Padding="10,8,10,0"
-                        Background="{StaticResource PanelAltBackgroundBrush}">
-                <HorizontalStackLayout Spacing="8">
-                    <Button Text="Overview" Style="{StaticResource ModernTabStyle}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="Request">
-                        <Button.Triggers>
-                            <DataTrigger TargetType="Button" Binding="{Binding SelectedTab}" Value="Request">
-                                <Setter Property="Background" Value="{StaticResource PrimaryBlueBrush}" />
-                                <Setter Property="TextColor" Value="White" />
-                                <Setter Property="FontAttributes" Value="Bold" />
-                            </DataTrigger>
-                        </Button.Triggers>
-                    </Button>
-                    <Button Text="Header" Style="{StaticResource ModernTabStyle}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="Header">
-                         <Button.Triggers>
-                            <DataTrigger TargetType="Button" Binding="{Binding SelectedTab}" Value="Header">
-                                <Setter Property="Background" Value="{StaticResource PrimaryBlueBrush}" />
-                                <Setter Property="TextColor" Value="White" />
-                            </DataTrigger>
-                        </Button.Triggers>
-                    </Button>
-                    <Button Text="Body" Style="{StaticResource ModernTabStyle}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="Body">
-                         <Button.Triggers>
-                            <DataTrigger TargetType="Button" Binding="{Binding SelectedTab}" Value="Body">
-                                <Setter Property="Background" Value="{StaticResource PrimaryBlueBrush}" />
-                                <Setter Property="TextColor" Value="White" />
-                            </DataTrigger>
-                        </Button.Triggers>
-                    </Button>
-                    <Button Text="Pretty" Style="{StaticResource ModernTabStyle}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="Pretty">
-                         <Button.Triggers>
-                            <DataTrigger TargetType="Button" Binding="{Binding SelectedTab}" Value="Pretty">
-                                <Setter Property="Background" Value="{StaticResource PrimaryBlueBrush}" />
-                                <Setter Property="TextColor" Value="White" />
-                            </DataTrigger>
-                        </Button.Triggers>
-                    </Button>
-                     <Button Text="Raw" Style="{StaticResource ModernTabStyle}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="Raw">
-                         <Button.Triggers>
-                            <DataTrigger TargetType="Button" Binding="{Binding SelectedTab}" Value="Raw">
-                                <Setter Property="Background" Value="{StaticResource PrimaryBlueBrush}" />
-                                <Setter Property="TextColor" Value="White" />
-                            </DataTrigger>
-                        </Button.Triggers>
-                    </Button>
-                </HorizontalStackLayout>
-            </ScrollView>
-
-            <Border Grid.Row="2"
-                    Margin="10,8,10,0"
-                    Padding="10,8"
-                    Style="{StaticResource SubtleCardStyle}">
-                <Border.Triggers>
-                    <DataTrigger TargetType="Border" Binding="{Binding CurrentRequest}" Value="{x:Null}">
-                        <Setter Property="IsVisible" Value="False" />
-                    </DataTrigger>
-                </Border.Triggers>
-                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                    <Label Text="Find"
-                           Style="{StaticResource SectionTitleLabelStyle}"
-                           VerticalOptions="Center" />
-                    <Entry Grid.Column="1"
-                           Text="{Binding DetailSearchText, Mode=TwoWay}"
-                           Placeholder="Buscar en headers y body..." />
-                    <Label Grid.Column="2"
-                           Text="{Binding DetailSearchSummary}"
-                           Style="{StaticResource CaptionLabelStyle}"
-                           VerticalOptions="Center"
-                           HorizontalTextAlignment="End" />
+            <Grid IsVisible="{Binding HasSelection}" RowDefinitions="Auto,Auto,Auto,*">
+                <Grid ColumnDefinitions="Auto,*,Auto" Padding="12,8" ColumnSpacing="8"
+                      BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}">
+                    <Border Style="{DynamicResource StatusBadgeStyle}">
+                        <Label Text="{Binding Current.Method}" FontAttributes="Bold" Style="{StaticResource DesktopText}" />
+                    </Border>
+                    <Label Grid.Column="1" Text="{Binding Current.Url}"
+                           Style="{StaticResource DesktopText}" ToolTipProperties.Text="{Binding Current.Url}" />
+                    <Border Grid.Column="2" Style="{DynamicResource StatusBadgeStyle}">
+                        <Label Text="{Binding StatusText}" Style="{StaticResource DesktopCaption}" />
+                    </Border>
                 </Grid>
-            </Border>
 
-            <!-- 3. Content Area -->
-            <Grid Grid.Row="3" Background="{StaticResource PanelBackgroundBrush}" Padding="14,12">
-                <!-- Summary placeholder when nothing selected -->
-                <VerticalStackLayout HorizontalOptions="Center" VerticalOptions="Center" Spacing="16" IsVisible="False">
-                    <VerticalStackLayout.Triggers>
-                        <DataTrigger TargetType="VerticalStackLayout" Binding="{Binding CurrentRequest}" Value="{x:Null}">
-                            <Setter Property="IsVisible" Value="True" />
-                        </DataTrigger>
-                    </VerticalStackLayout.Triggers>
-                    <Label Text="&#xE71E;" FontFamily="Segoe MDL2 Assets" FontSize="48" TextColor="{StaticResource DividerColor}" HorizontalTextAlignment="Center"/>
-                    <Label Text="Select a request to inspect details"
-                           FontFamily="{StaticResource PrimaryFont}"
-                           FontSize="16"
-                           TextColor="{StaticResource TextSecondaryColor}"
-                           HorizontalTextAlignment="Center" />
-                </VerticalStackLayout>
+                <ScrollView Grid.Row="1" Orientation="Horizontal" Padding="8,3"
+                            BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}">
+                    <HorizontalStackLayout Spacing="4">
+                        <Button Text="Request" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseDirectionCommand}" CommandParameter="Request">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Direction}" Value="Request">
+                                    <Setter Property="Background" Value="{DynamicResource PrimaryBlueBrush}" />
+                                    <Setter Property="TextColor" Value="White" />
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="Response" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseDirectionCommand}" CommandParameter="Response">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Direction}" Value="Response">
+                                    <Setter Property="Background" Value="{DynamicResource PrimaryBlueBrush}" />
+                                    <Setter Property="TextColor" Value="White" />
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <BoxView WidthRequest="1" Margin="6,5" Color="{DynamicResource DividerColor}" />
+                        <Button Text="Replay" Style="{DynamicResource GhostButtonStyle}"
+                                Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.OpenComposerCommand}" />
+                        <Button Text="Copy cURL" Style="{DynamicResource GhostButtonStyle}"
+                                Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.CopyCurlCommand}" />
+                        <Button Text="Export request" Style="{DynamicResource GhostButtonStyle}"
+                                IsVisible="{Binding IsRequest}"
+                                Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.SaveRequestCommand}" />
+                        <Button Text="Save response body" Style="{DynamicResource GhostButtonStyle}"
+                                IsVisible="{Binding IsResponse}"
+                                Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.SaveResponseBodyCommand}" />
+                    </HorizontalStackLayout>
+                </ScrollView>
 
-                <!-- CONTENT: Overview -->
-                <Grid IsVisible="False" RowDefinitions="Auto,*" RowSpacing="12">
-                    <Grid.Triggers>
-                        <DataTrigger TargetType="Grid" Binding="{Binding SelectedTab}" Value="Request">
-                            <Setter Property="IsVisible" Value="True" />
-                        </DataTrigger>
-                        <DataTrigger TargetType="Grid" Binding="{Binding CurrentRequest}" Value="{x:Null}">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Grid.Triggers>
+                <ScrollView Grid.Row="2" Orientation="Horizontal" Padding="8,3">
+                    <HorizontalStackLayout Spacing="4">
+                        <Button Text="Overview" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Overview">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Overview">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="Headers" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Headers">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Headers">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="Query" Style="{DynamicResource ModernTabStyle}" IsVisible="{Binding IsRequest}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Query">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Query">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="Authorization" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Authorization">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Authorization">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="Cookies" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Cookies">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding IsResponse}" Value="True">
+                                    <Setter Property="Text" Value="Set-Cookie" />
+                                </DataTrigger>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Cookies">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="Body" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Body">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Body">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="Pretty" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Pretty">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Pretty">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="JSON Tree" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="JSON Tree">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="JSON Tree">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                        <Button Text="Raw" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Raw">
+                            <Button.Triggers>
+                                <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Raw">
+                                    <Setter Property="FontAttributes" Value="Bold" />
+                                    <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource AccentLight}, Dark={StaticResource AccentDark}}" />
+                                </DataTrigger>
+                            </Button.Triggers>
+                        </Button>
+                    </HorizontalStackLayout>
+                </ScrollView>
 
-                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-                        <Border Style="{StaticResource SubtleCardStyle}">
-                            <VerticalStackLayout Spacing="6">
-                                <Label Text="REQUEST" Style="{StaticResource SectionTitleLabelStyle}" />
-                                <Label Text="{Binding CurrentRequest.Method}" FontAttributes="Bold" />
-                                <Label Text="{Binding CurrentRequest.Url}" LineBreakMode="TailTruncation" />
-                                <Label Text="{Binding CurrentRequest.Time, StringFormat='Hora: {0:HH:mm:ss}'}"
-                                       Style="{StaticResource CaptionLabelStyle}" />
-                            </VerticalStackLayout>
-                        </Border>
-                        <Border Grid.Column="1" Style="{StaticResource SubtleCardStyle}">
-                            <VerticalStackLayout Spacing="6">
-                                <Label Text="RESPONSE" Style="{StaticResource SectionTitleLabelStyle}" />
-                                <Label Text="{Binding CurrentRequest.Status}" FontAttributes="Bold" />
-                                <Label Text="{Binding CurrentRequest.Code, StringFormat='Status Code: {0}'}" />
-                                <Label Text="{Binding CurrentRequest.Duration, StringFormat='Duracion: {0}'}"
-                                       Style="{StaticResource CaptionLabelStyle}" />
-                                <BoxView HeightRequest="1" Color="{StaticResource DividerColor}" Opacity="0.6" Margin="0,2,0,2" />
-                                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-                                    <VerticalStackLayout Spacing="2">
-                                        <Label Text="TTFB" Style="{StaticResource SectionTitleLabelStyle}" />
-                                        <Label Text="{Binding SelectedTtfbMs, StringFormat='{0:F0} ms'}" FontSize="12" />
-                                        <ProgressBar Progress="{Binding SelectedTtfbRatio}"
-                                                     ProgressColor="{StaticResource PrimaryBlueColor}"
-                                                     BackgroundColor="{StaticResource DividerColor}"
-                                                     HeightRequest="5" />
-                                    </VerticalStackLayout>
-                                    <VerticalStackLayout Grid.Column="1" Spacing="2">
-                                        <Label Text="Transfer" Style="{StaticResource SectionTitleLabelStyle}" />
-                                        <Label Text="{Binding SelectedTransferMs, StringFormat='{0:F0} ms'}" FontSize="12" />
-                                        <ProgressBar Progress="{Binding SelectedTransferRatio}"
-                                                     ProgressColor="{StaticResource AccentGreenColor}"
-                                                     BackgroundColor="{StaticResource DividerColor}"
-                                                     HeightRequest="5" />
-                                    </VerticalStackLayout>
+                <Grid Grid.Row="3" RowDefinitions="Auto,*" Padding="10,3,10,8">
+                    <Grid IsVisible="{Binding HasNotice}" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,0,4">
+                        <ActivityIndicator IsVisible="{Binding IsLoading}" IsRunning="{Binding IsLoading}"
+                                           HeightRequest="16" WidthRequest="16"
+                                           Color="{DynamicResource PrimaryBlueColor}" />
+                        <Label Grid.Column="1" Text="{Binding Notice}" Style="{StaticResource DesktopCaption}"
+                               VerticalOptions="Center" LineBreakMode="WordWrap" MaxLines="3"
+                               ToolTipProperties.Text="{Binding Notice}" />
+                    </Grid>
+
+                    <CollectionView Grid.Row="1" IsVisible="{Binding ShowsRows}" ItemsSource="{Binding Rows}"
+                                    SelectionMode="None">
+                        <CollectionView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid ColumnDefinitions="2*,5*" ColumnSpacing="8" Padding="5,4">
+                                    <Label Text="{Binding Key}" FontAttributes="Bold" Style="{StaticResource DesktopText}" />
+                                    <Label Grid.Column="1" Text="{Binding Value}" Style="{StaticResource DesktopText}"
+                                           ToolTipProperties.Text="{Binding Value}" />
                                 </Grid>
-                                <Label Text="{Binding SelectedTotalMs, StringFormat='Total: {0:F0} ms'}"
-                                       Style="{StaticResource CaptionLabelStyle}" />
-                            </VerticalStackLayout>
-                        </Border>
-                    </Grid>
+                            </DataTemplate>
+                        </CollectionView.ItemTemplate>
+                    </CollectionView>
 
-                    <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="12">
-                        <Border Style="{StaticResource SubtleCardStyle}">
-                            <Grid RowDefinitions="Auto,*" RowSpacing="6">
-                                <Label Text="Request Preview" Style="{StaticResource SectionTitleLabelStyle}" />
-                                <Editor Grid.Row="1" Text="{Binding RequestBody}" IsReadOnly="True" HeightRequest="140" Style="{StaticResource CodeEditorStyle}" />
-                            </Grid>
-                        </Border>
-                        <Border Grid.Column="1" Style="{StaticResource SubtleCardStyle}">
-                            <Grid RowDefinitions="Auto,*" RowSpacing="6">
-                                <Label Text="Response Preview" Style="{StaticResource SectionTitleLabelStyle}" />
-                                <Editor Grid.Row="1" Text="{Binding ResponseBody}" IsReadOnly="True" HeightRequest="140" Style="{StaticResource CodeEditorStyle}" />
-                            </Grid>
-                        </Border>
-                    </Grid>
-                </Grid>
-                
-                <!-- CONTENT: Header View (Combined Request + Response) -->
-                 <Grid IsVisible="False" ColumnDefinitions="*,*" ColumnSpacing="24">
-                    <Grid.Triggers>
-                         <!-- Show for both "Request" (Overview) and "Header" tabs for now, or just Header -->
-                         <!-- Logic: If Tab=Header, show this grid -->
-                         <DataTrigger TargetType="Grid" Binding="{Binding SelectedTab}" Value="Header">
-                            <Setter Property="IsVisible" Value="True" />
-                        </DataTrigger>
-                         <DataTrigger TargetType="Grid" Binding="{Binding CurrentRequest}" Value="{x:Null}">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Grid.Triggers>
-
-                    <!-- Request Headers -->
-                    <Grid RowDefinitions="Auto,*">
-                        <Label Text="Request Headers" Style="{StaticResource HeadlineLabelStyle}" FontSize="14" Margin="0,0,0,8"/>
-                        <CollectionView Grid.Row="1" ItemsSource="{Binding RequestHeaders}">
+                    <Grid Grid.Row="1" IsVisible="{Binding ShowsTree}" RowDefinitions="Auto,*">
+                        <HorizontalStackLayout Spacing="4" Margin="0,0,0,4">
+                            <Button Text="Expand All" Style="{DynamicResource GhostButtonStyle}"
+                                    IsEnabled="{Binding CanExpandJsonTree}" Command="{Binding ExpandJsonTreeCommand}"
+                                    ToolTipProperties.Text="{Binding ExpandAllTreeHint}" />
+                            <Button Text="Collapse All" Style="{DynamicResource GhostButtonStyle}"
+                                    IsEnabled="{Binding CanCollapseJsonTree}" Command="{Binding CollapseJsonTreeCommand}" />
+                        </HorizontalStackLayout>
+                        <CollectionView x:Name="JsonTreeView" Grid.Row="1" ItemsSource="{Binding JsonRows}"
+                                        AutomationId="InspectorJsonTree" SelectionMode="None"
+                                        ItemSizingStrategy="MeasureFirstItem" ItemsUpdatingScrollMode="KeepScrollOffset">
                             <CollectionView.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid ColumnDefinitions="140,*" Padding="4,6">
-                                        <Label Text="{Binding Key}" FontAttributes="Bold" FontSize="12" TextColor="{StaticResource TextPrimaryColor}" LineBreakMode="TailTruncation"/>
-                                        <Label Grid.Column="1" Text="{Binding Value}" FontSize="12" TextColor="{StaticResource TextSecondaryColor}" LineBreakMode="MiddleTruncation"/>
+                                <DataTemplate x:DataType="helpers:JsonTreeRow">
+                                    <Grid ColumnDefinitions="Auto,28,2*,3*" ColumnSpacing="4"
+                                          HeightRequest="28" Padding="3,0,4,0">
+                                        <BoxView WidthRequest="{Binding Indent}" Color="Transparent" InputTransparent="True" />
+                                        <Button Grid.Column="1" Text="{Binding ActionText}" IsVisible="{Binding HasAction}"
+                                                SemanticProperties.Description="{Binding ActionDescription}"
+                                                ToolTipProperties.Text="{Binding ActionDescription}"
+                                                Style="{StaticResource DesktopButton}" Padding="0" Clicked="ChangeJsonRow" />
+                                        <Label Grid.Column="2" Text="{Binding Name}" FontAttributes="Bold"
+                                               Style="{StaticResource DesktopText}" ToolTipProperties.Text="{Binding Name}" />
+                                        <Label Grid.Column="3" Text="{Binding Value}" Style="{StaticResource DesktopCaption}"
+                                               ToolTipProperties.Text="{Binding Value}" />
                                     </Grid>
                                 </DataTemplate>
                             </CollectionView.ItemTemplate>
                         </CollectionView>
                     </Grid>
 
-                    <!-- Response Headers -->
-                    <Grid Grid.Column="1" RowDefinitions="Auto,*">
-                        <Label Text="Response Headers" Style="{StaticResource HeadlineLabelStyle}" FontSize="14" Margin="0,0,0,8"/>
-                         <CollectionView Grid.Row="1" ItemsSource="{Binding ResponseHeaders}">
-                            <CollectionView.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid ColumnDefinitions="140,*" Padding="4,6">
-                                        <Label Text="{Binding Key}" FontAttributes="Bold" FontSize="12" TextColor="{StaticResource TextPrimaryColor}" LineBreakMode="TailTruncation"/>
-                                        <Label Grid.Column="1" Text="{Binding Value}" FontSize="12" TextColor="{StaticResource TextSecondaryColor}" LineBreakMode="MiddleTruncation"/>
-                                    </Grid>
-                                </DataTemplate>
-                            </CollectionView.ItemTemplate>
-                        </CollectionView>
+                    <Grid Grid.Row="1" IsVisible="{Binding ShowsCode}" RowDefinitions="Auto,*">
+                        <ScrollView Orientation="Horizontal" Padding="0,0,0,4">
+                            <HorizontalStackLayout Spacing="4">
+                                <Entry x:Name="FindEntry" Placeholder="Find in viewer" WidthRequest="150"
+                                       TextChanged="SearchChanged" Completed="FindNext" ReturnType="Search" />
+                                <Button Text="Previous" Style="{DynamicResource GhostButtonStyle}" Clicked="FindPrevious" />
+                                <Button Text="Next" Style="{DynamicResource GhostButtonStyle}" Clicked="FindNext" />
+                                <Button x:Name="CopyButton" Text="Copy text" Style="{DynamicResource GhostButtonStyle}"
+                                        IsEnabled="False" Clicked="CopyViewerText" />
+                                <Button x:Name="WrapButton" Text="Wrap: on" Style="{DynamicResource GhostButtonStyle}"
+                                        IsVisible="False" Clicked="ToggleWrap" />
+                                <Label x:Name="ViewerFeedback" VerticalOptions="Center"
+                                       Style="{DynamicResource CaptionLabelStyle}" />
+                            </HorizontalStackLayout>
+                        </ScrollView>
+                        <Editor x:Name="CodeEditor" AutomationId="InspectorCode" Grid.Row="1" Text="{Binding CodeText, Mode=OneWay}"
+                                IsReadOnly="True" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                                Style="{DynamicResource CodeEditorStyle}"
+                                SemanticProperties.Description="Read-only traffic preview"
+                                TextChanged="ViewerTextChanged" HandlerChanged="ViewerHandlerChanged" />
                     </Grid>
                 </Grid>
-
-                 <!-- CONTENT: Body View (Side by Side) -->
-                <Grid IsVisible="False" ColumnDefinitions="*,*" ColumnSpacing="24">
-                     <Grid.Triggers>
-                         <DataTrigger TargetType="Grid" Binding="{Binding SelectedTab}" Value="Body">
-                            <Setter Property="IsVisible" Value="True" />
-                        </DataTrigger>
-                         <DataTrigger TargetType="Grid" Binding="{Binding CurrentRequest}" Value="{x:Null}">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Grid.Triggers>
-
-                     <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
-                        <Label Text="Request Body" Style="{StaticResource HeadlineLabelStyle}" FontSize="14" Margin="0,0,0,4"/>
-                        <Button Grid.Row="1"
-                                Text="Copy"
-                                Style="{StaticResource GhostButtonStyle}"
-                                Command="{Binding CopyRequestBodyCommand}"
-                                HorizontalOptions="Start" />
-                        <Editor Grid.Row="2" Text="{Binding RequestBody}" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}" />
-                     </Grid>
-                     <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*" RowSpacing="6">
-                        <Label Text="Response Body" Style="{StaticResource HeadlineLabelStyle}" FontSize="14" Margin="0,0,0,4"/>
-                        <Button Grid.Row="1"
-                                Text="Copy"
-                                Style="{StaticResource GhostButtonStyle}"
-                                Command="{Binding CopyResponseBodyCommand}"
-                                HorizontalOptions="Start" />
-                        <Editor Grid.Row="2" Text="{Binding ResponseBody}" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}" />
-                     </Grid>
-                </Grid>
-                
-                 <!-- CONTENT: Pretty View (Side by Side) -->
-                <Grid IsVisible="False" ColumnDefinitions="*,*" ColumnSpacing="24">
-                     <Grid.Triggers>
-                         <DataTrigger TargetType="Grid" Binding="{Binding SelectedTab}" Value="Pretty">
-                            <Setter Property="IsVisible" Value="True" />
-                        </DataTrigger>
-                         <DataTrigger TargetType="Grid" Binding="{Binding CurrentRequest}" Value="{x:Null}">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Grid.Triggers>
-                    
-                     <Grid RowDefinitions="Auto,*">
-                        <Label Text="Request JSON" Style="{StaticResource HeadlineLabelStyle}" FontSize="14" Margin="0,0,0,8"/>
-                        <Editor Grid.Row="1" Text="{Binding PrettyRequestBody}" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}" />
-                     </Grid>
-                     <Grid Grid.Column="1" RowDefinitions="Auto,*">
-                        <Label Text="Response JSON" Style="{StaticResource HeadlineLabelStyle}" FontSize="14" Margin="0,0,0,8"/>
-                        <Editor Grid.Row="1" Text="{Binding PrettyResponseBody}" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}" />
-                    </Grid>
-                </Grid>
-
-                <!-- CONTENT: Raw View -->
-                <Grid IsVisible="False" ColumnDefinitions="*,*" ColumnSpacing="24">
-                    <Grid.Triggers>
-                        <DataTrigger TargetType="Grid" Binding="{Binding SelectedTab}" Value="Raw">
-                            <Setter Property="IsVisible" Value="True" />
-                        </DataTrigger>
-                        <DataTrigger TargetType="Grid" Binding="{Binding CurrentRequest}" Value="{x:Null}">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Grid.Triggers>
-
-                    <Grid RowDefinitions="Auto,*">
-                        <Label Text="Raw Request" Style="{StaticResource HeadlineLabelStyle}" FontSize="14" Margin="0,0,0,8"/>
-                        <Editor Grid.Row="1" Text="{Binding RequestBody}" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}"/>
-                    </Grid>
-                    <Grid Grid.Column="1" RowDefinitions="Auto,*">
-                        <Label Text="Raw Response" Style="{StaticResource HeadlineLabelStyle}" FontSize="14" Margin="0,0,0,8"/>
-                        <Editor Grid.Row="1" Text="{Binding ResponseBody}" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}"/>
-                    </Grid>
-                </Grid>
-
             </Grid>
         </Grid>
     </Border>

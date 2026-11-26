@@ -1,99 +1,140 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-             xmlns:vm="clr-namespace:ProxyGuy.ViewModels"
              x:Class="ProxyGuy.Views.RequestComposerPage"
-             Title="Request Composer">
+             Title="Componer solicitud">
     <ContentPage.ToolbarItems>
-        <ToolbarItem Text="Cerrar"
-                     Priority="0"
-                     Order="Primary"
-                     Clicked="OnCloseClicked" />
+        <ToolbarItem Text="Cerrar" Priority="0" Order="Primary" Clicked="OnCloseClicked" />
     </ContentPage.ToolbarItems>
 
     <Grid RowDefinitions="Auto,*" Padding="16" RowSpacing="12">
-        <!-- Header bar with close button -->
-        <Border Grid.Row="0" Style="{StaticResource PanelBorderStyle}" Padding="16,12">
+        <Border Style="{StaticResource PanelBorderStyle}" Padding="16,12">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" VerticalOptions="Center">
-                <Label Text="Replay / Compose"
-                       FontSize="20"
-                       FontAttributes="Bold"
+                <Label Text="Componer / Reenviar" FontSize="20" FontAttributes="Bold"
                        TextColor="{StaticResource TextPrimaryColor}" />
-                <Label Grid.Column="1"
-                       Text="Editar y reenviar peticiones"
-                       VerticalOptions="Center"
-                       TextColor="{StaticResource TextSecondaryColor}" />
-                <Button Grid.Column="2"
-                        Text="Cerrar"
-                        Style="{StaticResource GhostButtonStyle}"
+                <Label Grid.Column="1" Text="Edita y revisa la solicitud antes de enviarla"
+                       VerticalOptions="Center" TextColor="{StaticResource TextSecondaryColor}" />
+                <Button Grid.Column="2" Text="Cerrar" Style="{StaticResource GhostButtonStyle}"
                         Clicked="OnCloseClicked" />
             </Grid>
         </Border>
 
         <ScrollView Grid.Row="1">
             <VerticalStackLayout Padding="16" Spacing="16">
-
-                <!-- URL + Method -->
-                <Border Style="{StaticResource SubtleCardStyle}">
-                    <Grid ColumnDefinitions="120,*" ColumnSpacing="12">
-                        <Picker Grid.Column="0"
-                                Title="Method"
-                                ItemsSource="{Binding MethodOptions}"
-                                SelectedItem="{Binding Method, Mode=TwoWay}" />
-                        <Entry Grid.Column="1" Placeholder="https://api.example.com/path"
-                               Text="{Binding Url, Mode=TwoWay}" />
-                    </Grid>
+                <Border Style="{StaticResource SubtleCardStyle}" IsEnabled="{Binding CanEdit}">
+                    <VerticalStackLayout Spacing="8">
+                        <Grid ColumnDefinitions="125,*" ColumnSpacing="12">
+                            <Picker Title="Método" ItemsSource="{Binding MethodOptions}"
+                                    SelectedItem="{Binding Method, Mode=TwoWay}" />
+                            <Entry Grid.Column="1" Placeholder="https://servidor/ruta"
+                                   Keyboard="Url" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                                   Text="{Binding Url, Mode=TwoWay}" />
+                        </Grid>
+                        <Label Text="{Binding ConnectionDescription}" TextColor="{StaticResource TextSecondaryColor}" />
+                    </VerticalStackLayout>
                 </Border>
 
-                <!-- Headers -->
-                <Border Style="{StaticResource SubtleCardStyle}">
+                <Border Style="{StaticResource SubtleCardStyle}" IsEnabled="{Binding CanEdit}">
+                    <VerticalStackLayout Spacing="8">
+                        <Label Text="Importar cURL" Style="{StaticResource SectionTitleLabelStyle}" />
+                        <Label Text="Pega un comando con URL, método, cabeceras o cuerpo literal. Importar solo reemplaza el borrador: no ejecuta comandos, lee archivos ni envía solicitudes."
+                               TextColor="{StaticResource TextSecondaryColor}" />
+                        <Editor HeightRequest="100" MaxLength="1048576" Placeholder="Pega aquí el comando cURL"
+                                IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                                Text="{Binding CurlText, Mode=TwoWay}" Style="{StaticResource CodeEditorStyle}" />
+                        <Button Text="Importar al borrador" Command="{Binding ImportCurlCommand}"
+                                HorizontalOptions="Start" Style="{StaticResource GhostButtonStyle}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{StaticResource SubtleCardStyle}" IsEnabled="{Binding CanEdit}">
                     <VerticalStackLayout Spacing="8">
                         <HorizontalStackLayout Spacing="8" VerticalOptions="Center">
-                            <Label Text="Headers" Style="{StaticResource SectionTitleLabelStyle}" />
-                            <Button Text="+"
-                                    WidthRequest="32"
-                                    HeightRequest="32"
-                                    Style="{StaticResource GhostButtonStyle}"
+                            <Label Text="Cabeceras" Style="{StaticResource SectionTitleLabelStyle}" />
+                            <Button Text="Añadir" Style="{StaticResource GhostButtonStyle}"
                                     Command="{Binding AddHeaderCommand}" />
                         </HorizontalStackLayout>
-                        <CollectionView ItemsSource="{Binding Headers}">
-                            <CollectionView.ItemTemplate>
+                        <Label Text="Para autenticar la solicitud, añade Authorization o Cookie si corresponde. El cliente gestiona las cabeceras de transporte."
+                               TextColor="{StaticResource TextSecondaryColor}" />
+                        <VerticalStackLayout BindableLayout.ItemsSource="{Binding Headers}">
+                            <BindableLayout.ItemTemplate>
                                 <DataTemplate>
                                     <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8" Padding="0,4">
-                                        <Entry Grid.Column="0" Placeholder="Key" Text="{Binding Key, Mode=TwoWay}" />
-                                        <Entry Grid.Column="1" Placeholder="Value" Text="{Binding Value, Mode=TwoWay}" />
-                                        <Button Grid.Column="2"
-                                                Text="X"
-                                                WidthRequest="32"
-                                                HeightRequest="32"
-                                                Style="{StaticResource DangerGhostButtonStyle}"
+                                        <Entry Placeholder="Nombre" Text="{Binding Key, Mode=TwoWay}"
+                                               IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
+                                        <Entry Grid.Column="1" Placeholder="Valor" Text="{Binding Value, Mode=TwoWay}"
+                                               IsSpellCheckEnabled="False" IsTextPredictionEnabled="False" />
+                                        <Button Grid.Column="2" Text="Quitar" Style="{StaticResource DangerGhostButtonStyle}"
                                                 Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.RemoveHeaderCommand}"
                                                 CommandParameter="{Binding}" />
                                     </Grid>
                                 </DataTemplate>
-                            </CollectionView.ItemTemplate>
-                        </CollectionView>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- Body -->
-                <Border Style="{StaticResource SubtleCardStyle}">
+                <Border Style="{StaticResource SubtleCardStyle}" IsEnabled="{Binding CanEdit}">
                     <VerticalStackLayout Spacing="8">
-                        <Label Text="Body" Style="{StaticResource SectionTitleLabelStyle}" />
-                        <Editor HeightRequest="180" Text="{Binding Body, Mode=TwoWay}" Style="{StaticResource CodeEditorStyle}" />
+                        <Label Text="Cuerpo" Style="{StaticResource SectionTitleLabelStyle}" />
+                        <Label Text="{Binding BodyWarning}" FontAttributes="Bold">
+                            <Label.Triggers>
+                                <DataTrigger TargetType="Label" Binding="{Binding BodyWarning}" Value="">
+                                    <Setter Property="IsVisible" Value="False" />
+                                </DataTrigger>
+                            </Label.Triggers>
+                        </Label>
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <CheckBox IsChecked="{Binding IncludeBody, Mode=TwoWay}"
+                                      SemanticProperties.Description="Incluir el cuerpo del editor" />
+                            <Label Grid.Column="1" Text="Incluir el cuerpo del editor" VerticalOptions="Center" />
+                        </Grid>
+                        <Editor HeightRequest="180" Text="{Binding Body, Mode=TwoWay}"
+                                IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                                Style="{StaticResource CodeEditorStyle}" />
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- Actions -->
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" IsEnabled="{Binding CanEdit}">
+                    <CheckBox IsChecked="{Binding IsAuthorized, Mode=TwoWay}"
+                              SemanticProperties.Description="Confirmo que tengo autorización para enviar la solicitud" />
+                    <Label Grid.Column="1" Text="Confirmo que tengo autorización para enviar esta solicitud."
+                           VerticalOptions="Center" />
+                </Grid>
                 <HorizontalStackLayout Spacing="12">
-                    <Button Text="Send" Command="{Binding SendCommand}" Style="{StaticResource PrimaryButtonStyle}" />
+                    <Button Text="Enviar" Clicked="OnSendClicked" IsEnabled="{Binding CanSend}"
+                            Style="{StaticResource PrimaryButtonStyle}" />
+                    <Button Text="Cancelar envío" Command="{Binding CancelSendCommand}" IsEnabled="{Binding IsSending}"
+                            Style="{StaticResource GhostButtonStyle}" />
+                    <ActivityIndicator IsRunning="{Binding IsSending}" VerticalOptions="Center" />
                 </HorizontalStackLayout>
 
-                <!-- Status -->
                 <Border Style="{StaticResource SubtleCardStyle}">
                     <VerticalStackLayout Spacing="8">
+                        <Label Text="Respuesta" Style="{StaticResource SectionTitleLabelStyle}" />
                         <Label Text="{Binding StatusMessage}" FontAttributes="Bold" />
-                        <Editor HeightRequest="200" Text="{Binding ResponsePreview}" IsReadOnly="True" Style="{StaticResource CodeEditorStyle}" />
+                        <Label Text="{Binding PreviewNote}" TextColor="{StaticResource TextSecondaryColor}" />
+                        <Editor HeightRequest="200" Text="{Binding ResponsePreview, Mode=OneWay}" IsReadOnly="True"
+                                Style="{StaticResource CodeEditorStyle}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border Style="{StaticResource SubtleCardStyle}">
+                    <VerticalStackLayout Spacing="8">
+                        <HorizontalStackLayout Spacing="8">
+                            <Label Text="Historial de envíos" Style="{StaticResource SectionTitleLabelStyle}" />
+                            <Button Text="Borrar" Command="{Binding ClearHistoryCommand}"
+                                    Style="{StaticResource GhostButtonStyle}" />
+                        </HorizontalStackLayout>
+                        <Label Text="Solo se guardan orígenes, métodos, resultados y tiempos en memoria. El historial desaparece al cerrar la aplicación."
+                               TextColor="{StaticResource TextSecondaryColor}" />
+                        <VerticalStackLayout Spacing="4" BindableLayout.ItemsSource="{Binding History}">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate>
+                                    <Label Text="{Binding .}" />
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
                     </VerticalStackLayout>
                 </Border>
             </VerticalStackLayout>

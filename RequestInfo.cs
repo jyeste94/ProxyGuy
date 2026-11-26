@@ -1,26 +1,36 @@
-using System;
-using System.Collections.Generic;
+using System.Collections.Immutable;
+
+using ProxyGuy.Models;
 
 namespace ProxyGuy;
 
-public class RequestInfo
+public sealed record RequestInfo
 {
-    public DateTime Time { get; set; } = DateTime.Now;
-    public long Sequence { get; set; }
-    public string Method { get; set; } = string.Empty;
-    public string Url { get; set; } = string.Empty;
-    public string Domain { get; set; } = string.Empty;
-    public int StatusCode { get; set; }
-    public string Status { get; set; } = string.Empty;
-    public bool IsActive { get; set; }
-    public DateTime? ResponseStartedAt { get; set; }
-    public TimeSpan? Duration { get; set; }
-    public DateTime? CompletedAt { get; set; }
-    public long ResponseSizeBytes { get; set; }
-    public List<KeyValuePair<string, string>> RequestHeaders { get; } = new();
-    public List<KeyValuePair<string, string>> ResponseHeaders { get; } = new();
-    public string RequestBody { get; set; } = string.Empty;
-    public string ResponseBody { get; set; } = string.Empty;
-    public string? RequestBodyPath { get; set; }
-    public string? ResponseBodyPath { get; set; }
+    public required long Sequence { get; init; }
+    public required long Generation { get; init; }
+    public int Revision { get; init; }
+    public required DateTime Time { get; init; }
+    public required string Method { get; init; }
+    public required string Url { get; init; }
+    public TrafficAuthority Authority { get; init; }
+    public string Domain => Authority.Key;
+    public Guid ConnectionId { get; init; }
+    public string Protocol { get; init; } = "";
+    public string ResponseProtocol { get; init; } = "";
+    public string ReasonPhrase { get; init; } = "";
+    public int StatusCode { get; init; }
+    public string Status { get; init; } = "Pending";
+    public bool IsActive { get; init; } = true;
+    public bool IsError => StatusCode >= 400 || Status is "Failed" or "Cancelled" or "Timeout" or "TLS error";
+    public bool IsPinned { get; init; }
+    public DateTime? ResponseStartedAt { get; init; }
+    public TimeSpan? Ttfb { get; init; }
+    public TimeSpan? Duration { get; init; }
+    public DateTime? CompletedAt { get; init; }
+    public ImmutableArray<KeyValuePair<string, string>> RequestHeaders { get; init; } = [];
+    public ImmutableArray<KeyValuePair<string, string>> ResponseHeaders { get; init; } = [];
+    public CapturedBody RequestPayload { get; init; }
+    public CapturedBody ResponsePayload { get; init; }
+    public long RequestSizeBytes => RequestPayload.DeclaredBytes ?? RequestPayload.StoredBytes ?? -1;
+    public long ResponseSizeBytes => ResponsePayload.DeclaredBytes ?? ResponsePayload.StoredBytes ?? -1;
 }

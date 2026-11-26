@@ -1,137 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:controls="clr-namespace:ProxyGuy.Views.Controls"
+             xmlns:models="clr-namespace:ProxyGuy.Models"
              x:Class="ProxyGuy.Views.Controls.Sidebar"
-             WidthRequest="260">
-    <ContentView.Triggers>
-        <DataTrigger TargetType="ContentView" Binding="{Binding IsSidebarCollapsed}" Value="True">
-            <Setter Property="WidthRequest" Value="60" />
-        </DataTrigger>
-        <DataTrigger TargetType="ContentView" Binding="{Binding IsSidebarCollapsed}" Value="False">
-            <Setter Property="WidthRequest" Value="260" />
-        </DataTrigger>
-    </ContentView.Triggers>
-
-    <Border Style="{StaticResource PanelBorderStyle}" Padding="14,12">
-        <Grid RowDefinitions="Auto,*,Auto">
-            <!-- Collapse toggle -->
-            <Button Grid.Row="0" Style="{StaticResource IconButtonStyle}"
-                    Text="&#xE700;"
-                    HorizontalOptions="Start"
-                    Command="{Binding ToggleSidebarCommand}">
-                <Button.Triggers>
-                    <DataTrigger TargetType="Button" Binding="{Binding IsSidebarCollapsed}" Value="True">
-                        <Setter Property="Text" Value="&#xE701;" />
-                    </DataTrigger>
-                </Button.Triggers>
-            </Button>
-
-            <!-- Domain list -->
-            <ScrollView Grid.Row="1" Margin="0,12,0,12">
-                <VerticalStackLayout Spacing="12">
-                    <VerticalStackLayout Spacing="8">
-                        <Grid ColumnDefinitions="*,Auto" HeightRequest="20">
-                            <Label Text="DOMAINS"
-                                   Style="{StaticResource SectionTitleLabelStyle}">
-                                <Label.Triggers>
-                                    <DataTrigger TargetType="Label" Binding="{Binding IsSidebarCollapsed}" Value="True">
-                                        <Setter Property="IsVisible" Value="False" />
-                                    </DataTrigger>
-                                </Label.Triggers>
-                            </Label>
-                            <Border Grid.Column="1" Style="{StaticResource CountBadgeStyle}">
-                                <Label Text="{Binding VisibleDomains.Count}"
-                                       FontSize="12"
-                                       TextColor="{StaticResource TextPrimaryColor}" />
-                            </Border>
-                        </Grid>
-
-                        <CollectionView ItemsSource="{Binding VisibleDomains}"
-                                        SelectionMode="Single"
-                                        SelectedItem="{Binding SelectedDomain, Mode=TwoWay}"
-                                        Margin="0,4,0,0">
-                            <CollectionView.EmptyView>
-                                <VerticalStackLayout Spacing="8" Padding="4,12" HorizontalOptions="Center">
-                                    <Label Text="Sin dominios"
-                                           FontFamily="{StaticResource PrimaryFont}"
-                                           FontSize="13"
-                                           TextColor="{StaticResource TextSecondaryColor}" />
-                                </VerticalStackLayout>
-                            </CollectionView.EmptyView>
-                            <CollectionView.ItemsLayout>
-                                <LinearItemsLayout ItemSpacing="0" Orientation="Vertical" />
-                            </CollectionView.ItemsLayout>
-                            <CollectionView.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Style="{StaticResource SidebarItemContainerStyle}" Padding="14,7,10,7" ColumnDefinitions="Auto,*,Auto">
-                                        <Ellipse Grid.Column="0"
-                                                 WidthRequest="6"
-                                                 HeightRequest="6"
-                                                 Fill="{StaticResource PrimaryBlueBrush}"
-                                                 HorizontalOptions="Start"
-                                                 VerticalOptions="Center">
-                                            <Ellipse.Triggers>
-                                                <DataTrigger TargetType="Ellipse" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentView}}, Path=BindingContext.IsSidebarCollapsed}" Value="False">
-                                                    <Setter Property="IsVisible" Value="False" />
-                                                </DataTrigger>
-                                            </Ellipse.Triggers>
-                                        </Ellipse>
-                                        <Label Grid.Column="1" Text="{Binding Name}"
-                                               FontFamily="{StaticResource PrimaryFont}"
-                                               FontSize="13"
-                                               TextColor="{StaticResource TextSecondaryColor}">
-                                            <Label.Triggers>
-                                                <DataTrigger TargetType="Label" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentView}}, Path=BindingContext.IsSidebarCollapsed}" Value="True">
-                                                    <Setter Property="IsVisible" Value="False" />
-                                                </DataTrigger>
-                                            </Label.Triggers>
-                                        </Label>
-                                        <Border Grid.Column="2" Style="{StaticResource CountBadgeStyle}">
-                                            <Border.Triggers>
-                                                <DataTrigger TargetType="Border" Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentView}}, Path=BindingContext.IsSidebarCollapsed}" Value="True">
-                                                    <Setter Property="IsVisible" Value="False" />
-                                                </DataTrigger>
-                                            </Border.Triggers>
-                                            <Label Text="{Binding Count}"
-                                                   FontSize="12"
-                                                   TextColor="{StaticResource TextPrimaryColor}" />
-                                        </Border>
-                                    </Grid>
-                                </DataTemplate>
-                            </CollectionView.ItemTemplate>
-                        </CollectionView>
-                    </VerticalStackLayout>
-                </VerticalStackLayout>
-            </ScrollView>
-
-            <!-- Filter controls -->
-            <Grid Grid.Row="2">
-                <Entry Placeholder="Filter (Ctrl+F)"
-                       x:Name="FilterEntry"
-                       Text="{Binding FilterText, Mode=TwoWay}"
-                       FontFamily="{StaticResource PrimaryFont}"
-                       TextColor="{StaticResource TextSecondaryColor}"
-                       HeightRequest="36"
-                       Margin="0">
-                    <Entry.Triggers>
-                        <DataTrigger TargetType="Entry" Binding="{Binding IsSidebarCollapsed}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Entry.Triggers>
-                </Entry>
-                <Button Text="&#xE721;"
-                        Style="{StaticResource IconButtonStyle}"
-                        FontFamily="Segoe MDL2 Assets"
-                        HorizontalOptions="Start"
-                        VerticalOptions="Center"
-                        IsVisible="False">
-                    <Button.Triggers>
-                        <DataTrigger TargetType="Button" Binding="{Binding IsSidebarCollapsed}" Value="True">
-                            <Setter Property="IsVisible" Value="True" />
-                        </DataTrigger>
-                    </Button.Triggers>
-                </Button>
+             Loaded="OnSidebarLoaded"
+             BackgroundColor="{AppThemeBinding Light={StaticResource SidebarLight}, Dark={StaticResource SidebarDark}}">
+    <Grid RowDefinitions="36,Auto,*" Padding="6,4" RowSpacing="4">
+        <Grid ColumnDefinitions="Auto,*">
+            <Button Text="☰" Command="{Binding ToggleSidebarCommand}" Style="{StaticResource DesktopButton}" ToolTipProperties.Text="Toggle sources (Ctrl+B)" />
+            <Label Grid.Column="1" Text="SOURCES" Style="{StaticResource DesktopCaption}" Margin="8,0,0,0">
+                <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding IsSidebarCollapsed}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></Label.Triggers>
+            </Label>
+        </Grid>
+        <Grid Grid.Row="1" RowDefinitions="Auto,Auto,Auto,20,Auto" RowSpacing="4">
+            <Grid.Triggers><DataTrigger TargetType="Grid" Binding="{Binding IsSidebarCollapsed}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></Grid.Triggers>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                <Picker ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource, Mode=TwoWay}" FontSize="12" />
+                <Button Grid.Column="1" Text="All" Style="{StaticResource DesktopButton}" Command="{Binding ShowDomainCommand}" ToolTipProperties.Text="Show traffic for all authorities" />
+            </Grid>
+            <Picker Grid.Row="1" ItemsSource="{Binding SavedFilterNames}" SelectedItem="{Binding SelectedSavedFilter, Mode=TwoWay}"
+                    FontSize="12" MinimumHeightRequest="28" Title="Saved searches"
+                    TitleColor="{AppThemeBinding Light={StaticResource MutedLight}, Dark={StaticResource MutedDark}}" />
+            <Entry Grid.Row="2" x:Name="FilterEntry" Text="{Binding FilterText}" Placeholder="Find an authority…" FontSize="12" />
+            <Label Grid.Row="3" Text="{Binding SelectedDomainKey, StringFormat='Active: {0}', TargetNullValue='All authorities'}"
+                   Style="{StaticResource DesktopCaption}" ToolTipProperties.Text="{Binding SelectedDomainKey}" />
+            <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                <Label Text="DOMAINS" Style="{StaticResource DesktopCaption}" FontAttributes="Bold" />
+                <Button Grid.Column="1" x:Name="GroupModeButton" Text="Group by domain" Clicked="OnGroupModeClicked"
+                        Style="{StaticResource DesktopButton}" ToolTipProperties.Text="Toggle grouping by registrable domain" />
             </Grid>
         </Grid>
-    </Border>
+        <CollectionView Grid.Row="2" x:Name="DomainList" SelectionMode="Single"
+                        SelectionChanged="OnDomainSelectionChanged" ItemSizingStrategy="MeasureFirstItem"
+                        ItemsUpdatingScrollMode="KeepScrollOffset">
+            <CollectionView.Triggers><DataTrigger TargetType="CollectionView" Binding="{Binding IsSidebarCollapsed}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></CollectionView.Triggers>
+            <CollectionView.GroupHeaderTemplate>
+                <DataTemplate x:DataType="controls:SidebarAuthorityGroup">
+                    <Button Text="{Binding HeaderText}" Clicked="OnGroupHeaderClicked" HorizontalOptions="Start"
+                            FontAttributes="Bold" Style="{StaticResource DesktopButton}" ToolTipProperties.Text="{Binding Name}" />
+                </DataTemplate>
+            </CollectionView.GroupHeaderTemplate>
+            <CollectionView.ItemTemplate>
+                <DataTemplate x:DataType="models:DomainEntry">
+                    <Grid HeightRequest="28" ColumnDefinitions="18,*,Auto,Auto" ColumnSpacing="4" Style="{StaticResource DesktopRow}"
+                          Padding="4,0" Loaded="OnDomainRowLoaded">
+                        <Label Text="★" IsVisible="{Binding IsFavorite}" Style="{StaticResource DesktopCaption}" />
+                        <Label Grid.Column="1" Text="{Binding Name}" ToolTipProperties.Text="{Binding Name}" Style="{StaticResource DesktopText}" />
+                        <Label Grid.Column="2" Text="{Binding Active}" Style="{StaticResource DesktopCaption}" ToolTipProperties.Text="Active requests">
+                            <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding Active}" Value="0"><Setter Property="IsVisible" Value="False" /></DataTrigger></Label.Triggers>
+                        </Label>
+                        <Label Grid.Column="3" Text="{Binding Count}" Style="{StaticResource DesktopCaption}" ToolTipProperties.Text="Retained requests" />
+                    </Grid>
+                </DataTemplate>
+            </CollectionView.ItemTemplate>
+        </CollectionView>
+        <Label Grid.Row="2" x:Name="NoMatchingDomains" Text="No matching domains" Margin="4,8"
+               Style="{StaticResource DesktopCaption}" VerticalOptions="Start" InputTransparent="True" />
+    </Grid>
 </ContentView>

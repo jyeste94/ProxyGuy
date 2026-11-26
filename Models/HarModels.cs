@@ -5,31 +5,10 @@ namespace ProxyGuy.Models.Har;
 
 // HAR 1.2 Spec Models
 
-public class HarRoot
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(HarEntry))]
+internal sealed partial class HarJsonContext : JsonSerializerContext
 {
-    [JsonPropertyName("log")]
-    public HarLog Log { get; set; } = new();
-}
-
-public class HarLog
-{
-    [JsonPropertyName("version")]
-    public string Version { get; set; } = "1.2";
-
-    [JsonPropertyName("creator")]
-    public HarCreator Creator { get; set; } = new();
-
-    [JsonPropertyName("entries")]
-    public List<HarEntry> Entries { get; set; } = new();
-}
-
-public class HarCreator
-{
-    [JsonPropertyName("name")]
-    public string Name { get; set; } = "ProxyGuy";
-
-    [JsonPropertyName("version")]
-    public string Version { get; set; } = "1.0";
 }
 
 public class HarEntry
@@ -41,16 +20,16 @@ public class HarEntry
     public double Time { get; set; }
 
     [JsonPropertyName("request")]
-    public HarRequest Request { get; set; } = new();
+    public required HarRequest Request { get; init; }
 
     [JsonPropertyName("response")]
-    public HarResponse Response { get; set; } = new();
+    public required HarResponse Response { get; init; }
 
     [JsonPropertyName("cache")]
     public HarCache Cache { get; set; } = new();
 
     [JsonPropertyName("timings")]
-    public HarTimings Timings { get; set; } = new();
+    public required HarTimings Timings { get; init; }
 }
 
 public class HarRequest
@@ -80,7 +59,14 @@ public class HarRequest
     public int HeadersSize { get; set; } = -1;
 
     [JsonPropertyName("bodySize")]
-    public int BodySize { get; set; } = -1;
+    public long BodySize { get; set; } = -1;
+
+    [JsonPropertyName("comment")]
+    public string? Comment { get; set; }
+
+    // HAR 1.2 has no standard representation for a binary request body.
+    [JsonPropertyName("_bodyBase64")]
+    public string? BodyBase64 { get; set; }
 }
 
 public class HarResponse
@@ -110,7 +96,7 @@ public class HarResponse
     public int HeadersSize { get; set; } = -1;
 
     [JsonPropertyName("bodySize")]
-    public int BodySize { get; set; } = -1;
+    public long BodySize { get; set; } = -1;
 }
 
 public class HarCookie
@@ -124,7 +110,7 @@ public class HarCookie
 
 public class HarHeader
 {
-     [JsonPropertyName("name")]
+    [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;
 
     [JsonPropertyName("value")]
@@ -152,13 +138,19 @@ public class HarPostData
 public class HarContent
 {
     [JsonPropertyName("size")]
-    public int Size { get; set; }
+    public long Size { get; set; } = -1;
 
     [JsonPropertyName("mimeType")]
     public string MimeType { get; set; } = string.Empty;
 
     [JsonPropertyName("text")]
     public string? Text { get; set; }
+
+    [JsonPropertyName("encoding")]
+    public string? Encoding { get; set; }
+
+    [JsonPropertyName("comment")]
+    public string? Comment { get; set; }
 }
 
 public class HarCache

@@ -18,21 +18,18 @@ namespace ProxyGuy
                     {
                         fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
                         fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
-                        fonts.AddFont("Segoe MDL2 Assets.ttf", "Segoe MDL2 Assets");
                     });
 
-#if DEBUG
-        		builder.Logging.AddDebug();
-#endif
+                builder.Logging.AddDebug();
                 
                 // Services
-                builder.Services.AddSingleton<ProxyGuy.ProxyServerService>();
+                builder.Services.AddSingleton(_ => new Helpers.BodyStorage(FileSystem.CacheDirectory,
+                    ex => CrashLogger.Log("Body storage", ex)));
+                builder.Services.AddSingleton<Services.TrafficSession>();
+                builder.Services.AddSingleton<ProxyServerService>();
                 builder.Services.AddSingleton<ViewModels.MainViewModel>();
-                builder.Services.AddSingleton<ViewModels.CertificateViewModel>();
-                
-                // Views
                 builder.Services.AddSingleton<MainPage>();
-                builder.Services.AddSingleton<Views.CertificatePage>();
+                builder.Services.AddSingleton<AppShell>();
 
                 AppDomain.CurrentDomain.UnhandledException += (sender, args) =>
                 {

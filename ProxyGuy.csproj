@@ -29,7 +29,6 @@
     <UseExactRuntimeIdentifier>true</UseExactRuntimeIdentifier>
     <GenerateAppxPackageOnBuild>false</GenerateAppxPackageOnBuild>
     <EnableMsixTooling>false</EnableMsixTooling>
-    <AppxMSBuildToolsPath Condition="!Exists('$(AppxMSBuildToolsPath)')">C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Microsoft\VisualStudio\v17.0\AppxPackage\</AppxMSBuildToolsPath>
   </PropertyGroup>
   <PropertyGroup>
     <EnableResizetizerWorkerConcurrency>false</EnableResizetizerWorkerConcurrency>
@@ -49,5 +48,8 @@
     <PackageReference Include="Microsoft.Maui.Controls.Compatibility" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="8.0.1" />
     <PackageReference Include="Titanium.Web.Proxy" Version="3.1.1397" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="tests\**\*.cs" />
   </ItemGroup>
 </Project>

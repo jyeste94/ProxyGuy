@@ -38,17 +38,4 @@ public partial class MainViewModel
         await Shell.Current.GoToAsync("PhpIntegrationPage");
     }
 
-    [RelayCommand]
-    private void SetThrottleProfile(string? profileName)
-    {
-        if (string.IsNullOrWhiteSpace(profileName))
-            return;
-
-        var profile = ProxyGuy.Services.ThrottleManager.Instance.Profiles
-            .FirstOrDefault(p => string.Equals(p.Name, profileName, StringComparison.OrdinalIgnoreCase));
-        if (profile != null)
-        {
-            ProxyGuy.Services.ThrottleManager.Instance.CurrentProfile = profile;
-        }
-    }
 }

@@ -1,62 +1,31 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-             x:Class="ProxyGuy.Views.Controls.HeaderBar">
-    <Border Style="{StaticResource PanelBorderStyle}" Padding="14,10">
-        <Grid ColumnDefinitions="Auto,Auto,Auto,*" ColumnSpacing="12">
-            <HorizontalStackLayout Spacing="8" VerticalOptions="Center">
-                <Button Style="{StaticResource IconButtonStyle}"
-                        Command="{Binding ToggleListeningCommand}"
-                        FontFamily="Segoe MDL2 Assets"
-                        Text="&#xE768;">
-                    <Button.Triggers>
-                        <DataTrigger TargetType="Button" Binding="{Binding IsListening}" Value="True">
-                            <Setter Property="Text" Value="&#xE769;" />
-                            <Setter Property="Background" Value="{StaticResource PrimaryBlueBrush}" />
-                            <Setter Property="TextColor" Value="White" />
-                        </DataTrigger>
-                    </Button.Triggers>
-                </Button>
-                <Button Style="{StaticResource IconButtonStyle}"
-                        Command="{Binding ClearCommand}"
-                        Text="&#xE74D;" />
+             x:Class="ProxyGuy.Views.Controls.HeaderBar"
+             BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}">
+    <Grid ColumnDefinitions="*,Auto" Padding="8,4" ColumnSpacing="6">
+        <ScrollView Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
+            <HorizontalStackLayout Spacing="6">
+            <Label Text="ProxyGuy" FontAttributes="Bold" Style="{StaticResource DesktopText}" Margin="4,0,8,0" />
+            <Button Text="Start proxy" Style="{StaticResource DesktopButton}" Command="{Binding ToggleListeningCommand}" ToolTipProperties.Text="Start or stop the loopback listener">
+                <Button.Triggers>
+                    <DataTrigger TargetType="Button" Binding="{Binding IsListening}" Value="True"><Setter Property="Text" Value="Stop proxy" /></DataTrigger>
+                    <DataTrigger TargetType="Button" Binding="{Binding IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False" /></DataTrigger>
+                </Button.Triggers>
+            </Button>
+            <Button Text="Pause recording" Style="{StaticResource DesktopButton}" Command="{Binding ToggleRecordingCommand}" ToolTipProperties.Text="Pause without stopping the proxy">
+                <Button.Triggers><DataTrigger TargetType="Button" Binding="{Binding IsRecording}" Value="False"><Setter Property="Text" Value="Resume recording" /></DataTrigger></Button.Triggers>
+            </Button>
+            <Button Text="Clear" Style="{StaticResource DesktopButton}" Command="{Binding ClearCommand}" ToolTipProperties.Text="Clear session (Ctrl+L)" />
+            <Button Text="Compose" Style="{StaticResource DesktopButton}" Command="{Binding ComposeRequestCommand}" ToolTipProperties.Text="New request (Ctrl+N)" />
+            <Button Text="SSL proxying" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToSslProxyingCommand}" />
+            <Button Text="Breakpoints" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToBreakpointsCommand}" />
+            <Button Text="Map Local" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToMapLocalCommand}" />
             </HorizontalStackLayout>
-
-            <VerticalStackLayout Grid.Column="1" Spacing="0" VerticalOptions="Center">
-                <Label Text="ProxyGuy"
-                       FontFamily="{StaticResource PrimaryFont}"
-                       FontSize="15"
-                       FontAttributes="Bold"
-                       TextColor="{StaticResource TextPrimaryColor}" />
-                <Label Text="HTTP Debug Proxy"
-                       Style="{StaticResource CaptionLabelStyle}" />
-            </VerticalStackLayout>
-
-            <Border Grid.Column="2"
-                    Style="{StaticResource CountBadgeStyle}">
-                <Label Text="127.0.0.1:9090"
-                       FontFamily="{StaticResource PrimaryFont}"
-                       FontSize="12"
-                       TextColor="{StaticResource TextPrimaryColor}" />
-            </Border>
-
-            <HorizontalStackLayout Grid.Column="3" Spacing="8" VerticalOptions="Center">
-                <Ellipse WidthRequest="8" HeightRequest="8" Fill="{StaticResource AccentGreenBrush}">
-                    <Ellipse.Triggers>
-                        <DataTrigger TargetType="Ellipse" Binding="{Binding IsListening}" Value="False">
-                            <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
-                        </DataTrigger>
-                    </Ellipse.Triggers>
-                </Ellipse>
-                <Label Text="{Binding ListeningStatusText}"
-                       VerticalOptions="Center"
-                       FontFamily="{StaticResource PrimaryFont}"
-                       FontSize="13"
-                       TextColor="{StaticResource TextSecondaryColor}"
-                       LineBreakMode="TailTruncation"
-                       MaxLines="1" />
-            </HorizontalStackLayout>
-
-        </Grid>
-    </Border>
+        </ScrollView>
+        <HorizontalStackLayout Grid.Column="1" Spacing="6">
+            <Button Text="Tools" Style="{StaticResource DesktopButton}" Command="{Binding ToggleToolsCommand}" />
+            <Button Text="Settings" AutomationId="WorkspaceSettingsButton" Style="{StaticResource DesktopButton}" Command="{Binding ToggleSettingsCommand}" />
+        </HorizontalStackLayout>
+    </Grid>
 </ContentView>

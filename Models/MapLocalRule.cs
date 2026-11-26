@@ -1,27 +1,29 @@
-using CommunityToolkit.Mvvm.ComponentModel;
 using System;
+using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace ProxyGuy.Models;
 
-public partial class MapLocalRule : ObservableObject
+public sealed record MapLocalRule
 {
-    [ObservableProperty]
-    private string id = Guid.NewGuid().ToString();
+    public string Id { get; init; } = Guid.NewGuid().ToString();
+    public bool IsEnabled { get; init; } = true;
+    public string Name { get; init; } = "New Rule";
+    public string UrlPattern { get; init; } = string.Empty;
+    public string LocalFilePath { get; init; } = string.Empty;
+    public int StatusCode { get; init; } = 200;
+    public int Priority { get; init; }
+    public string Method { get; init; } = "*";
+    public string ContentTypeOverride { get; init; } = string.Empty;
+    public string ResponseHeadersText { get; init; } = string.Empty;
 
-    [ObservableProperty]
-    private bool isEnabled = true;
+    [JsonIgnore]
+    public string ContentType { get; internal init; } = "application/octet-stream";
 
-    [ObservableProperty]
-    private string name = "New Rule";
+    [JsonIgnore]
+    public IReadOnlyList<KeyValuePair<string, string>> ResponseHeaders { get; internal init; } =
+        Array.Empty<KeyValuePair<string, string>>();
 
-    [ObservableProperty]
-    private string urlPattern = string.Empty;
-
-    [ObservableProperty]
-    private string localFilePath = string.Empty;
-
-    [ObservableProperty]
-    private int statusCode = 200;
-
-    // Could add headers list later
+    [JsonIgnore]
+    public string? ValidationError { get; internal init; }
 }

@@ -13,13 +13,20 @@ public partial class SslProxyingViewModel : ObservableObject
     [ObservableProperty]
     private string newHostPattern = "";
 
+    [ObservableProperty]
+    private string ruleFeedback = string.Empty;
+
     [RelayCommand]
     private void AddRule()
     {
-        if (string.IsNullOrWhiteSpace(NewHostPattern)) return;
+        if (!SslManager.Instance.AddRule(NewHostPattern))
+        {
+            RuleFeedback = "Enter a new host name or a wildcard such as *.example.com, without a scheme or port.";
+            return;
+        }
 
-        SslManager.Instance.AddRule(NewHostPattern);
         NewHostPattern = string.Empty;
+        RuleFeedback = string.Empty;
     }
 
     [RelayCommand]

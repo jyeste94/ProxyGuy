@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" PrivateAssets="all" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../RequestInfo.cs" Link="RequestInfo.cs" />
+    <Compile Include="../../Models/CapturedBody.cs;../../Models/TrafficAuthority.cs;../../Models/HarModels.cs;../../Models/SslRule.cs;../../Models/PausedSession.cs;../../Models/BreakpointRule.cs;../../Models/MapLocalRule.cs" Link="Models/%(Filename)%(Extension)" />
+    <Compile Include="../../Helpers/BodyStorage.cs;../../Helpers/HarHelper.cs;../../Helpers/InspectorFormatting.cs;../../Helpers/PostmanHelper.cs;../../Helpers/CurlHelper.cs" Link="Helpers/%(Filename)%(Extension)" />
+    <Compile Include="../../Helpers/TrafficComparison.cs;../../Helpers/SessionArchive.cs;../../Helpers/TrafficFileInput.cs;../../Helpers/HarImport.cs" Link="Helpers/%(Filename)%(Extension)" />
+    <Compile Include="../../Helpers/JsonTree.cs;../../Helpers/PublicSuffixRules.cs" Link="Helpers/%(Filename)%(Extension)" />
+    <None Include="../../Resources/Raw/public_suffix_list.dat" Link="public_suffix_list.dat" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../Services/TrafficFilter.cs;../../Services/TrafficOrder.cs;../../Services/TrafficSession.cs;../../Services/SslManager.cs;../../Services/RuleManager.cs;../../Services/PhpIniLease.cs" Link="Services/%(Filename)%(Extension)" />
+    <Compile Include="../../Platforms/Windows/WindowsProxyLease.cs" Link="WindowsProxyLease.cs" />
+  </ItemGroup>
+</Project>

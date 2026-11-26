@@ -1,79 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-             x:Class="ProxyGuy.Views.Controls.StatusBar">
-    <Border Background="{StaticResource PanelAltBackgroundBrush}"
-            Stroke="{StaticResource DividerBrush}"
-            StrokeThickness="1"
-            Padding="12,8">
-        <Border.StrokeShape>
-            <RoundRectangle CornerRadius="10" />
-        </Border.StrokeShape>
-        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14" VerticalOptions="Center">
-            <HorizontalStackLayout Spacing="8">
-                <Button Text="Clear" Style="{StaticResource GhostButtonStyle}" Command="{Binding ClearCommand}" />
-                <Button Text="{Binding RowDensityText}" Style="{StaticResource GhostButtonStyle}" Command="{Binding ToggleRowDensityCommand}" />
-                <Button Text="Export HAR" Style="{StaticResource GhostButtonStyle}" Command="{Binding SaveSessionHarCommand}">
-                    <Button.Triggers>
-                        <DataTrigger TargetType="Button" Binding="{Binding IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Button.Triggers>
-                </Button>
-                <Button Text="Postman" Style="{StaticResource GhostButtonStyle}" Command="{Binding SaveSessionPostmanCommand}">
-                    <Button.Triggers>
-                        <DataTrigger TargetType="Button" Binding="{Binding IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Button.Triggers>
-                </Button>
-                <Button Text="Replay" Style="{StaticResource GhostButtonStyle}" Command="{Binding OpenComposerCommand}">
-                    <Button.Triggers>
-                        <DataTrigger TargetType="Button" Binding="{Binding IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Button.Triggers>
-                </Button>
-                <Button Text="Copy cURL" Style="{StaticResource GhostButtonStyle}" Command="{Binding CopyCurlCommand}">
-                    <Button.Triggers>
-                        <DataTrigger TargetType="Button" Binding="{Binding IsVeryCompactLayout}" Value="True">
-                            <Setter Property="IsVisible" Value="False" />
-                        </DataTrigger>
-                    </Button.Triggers>
-                </Button>
-            </HorizontalStackLayout>
-
-            <Label Grid.Column="1"
-                   Text="{Binding StatusSummary}"
-                   HorizontalOptions="Center"
-                   VerticalOptions="Center"
-                   FontFamily="{StaticResource PrimaryFont}"
-                   FontSize="13"
-                   TextColor="{StaticResource TextSecondaryColor}" />
-
-            <HorizontalStackLayout Grid.Column="2" Spacing="8" VerticalOptions="Center">
-                <Border Style="{StaticResource CountBadgeStyle}" Background="{StaticResource PrimaryBlueSoftBrush}">
-                    <Label Text="{Binding ThrottleManager.CurrentProfile.Name}"
-                           FontSize="12"
-                           TextColor="{StaticResource PrimaryBlueColor}"
-                           LineBreakMode="TailTruncation"
-                           MaxLines="1" />
-                </Border>
-                <Ellipse WidthRequest="8" HeightRequest="8" Fill="{StaticResource AccentGreenBrush}">
-                    <Ellipse.Triggers>
-                        <DataTrigger TargetType="Ellipse" Binding="{Binding IsListening}" Value="False">
-                            <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
-                        </DataTrigger>
-                    </Ellipse.Triggers>
-                </Ellipse>
-                <Border Style="{StaticResource CountBadgeStyle}">
-                    <Label Text="{Binding ListeningStatusText}"
-                           FontSize="12"
-                           TextColor="{StaticResource TextPrimaryColor}"
-                           LineBreakMode="TailTruncation"
-                           MaxLines="1" />
-                </Border>
-            </HorizontalStackLayout>
-        </Grid>
-    </Border>
+             x:Class="ProxyGuy.Views.Controls.StatusBar"
+             BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}">
+    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Padding="8,0">
+        <Label Text="{Binding StatusSummary}" ToolTipProperties.Text="{Binding StatusSummary}" Style="{StaticResource DesktopCaption}" />
+        <Label Grid.Column="1" Text="{Binding Notice}" ToolTipProperties.Text="{Binding Notice}" Style="{StaticResource DesktopText}"
+               TextColor="{AppThemeBinding Light={StaticResource WarningLight}, Dark={StaticResource WarningDark}}" />
+        <Label Grid.Column="2" Text="{Binding ListeningStatusText}" Style="{StaticResource DesktopCaption}" />
+    </Grid>
 </ContentView>

@@ -1,6 +1,4 @@
-using System;
-using System.IO;
-using System.Linq;
+using System.Globalization;
 using System.Text;
 using ProxyGuy.Models;
 
@@ -8,83 +6,149 @@ namespace ProxyGuy.Helpers;
 
 public static class CurlHelper
 {
-    /// <summary>
-    /// Converts a RequestInfo to a cURL command string.
-    /// </summary>
-    public static string GenerateCurl(RequestInfo requestInfo)
+    public static async Task<string> GenerateCurlAsync(RequestInfo requestInfo, CancellationToken cancellationToken = default)
     {
-        if (requestInfo == null)
-            return string.Empty;
+        RequestReplay.ValidateUrl(requestInfo.Url);
+        var body = await RequestReplay.LoadTextAsync(requestInfo, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var sb = new StringBuilder();
-        
-        // Start with curl command and URL
-        sb.Append($"curl '{EscapeSingleQuotes(requestInfo.Url)}'");
-
-        // Add method if not GET
-        if (!string.Equals(requestInfo.Method, "GET", StringComparison.OrdinalIgnoreCase))
+        // Large bodies exceed the per-argument limit on some shells. Feed them through stdin.
+        var pipeBody = body?.Length > 32 * 1024;
+        var command = new StringBuilder();
+        if (body != null && pipeBody)
         {
-            sb.Append($" \\\n  -X {requestInfo.Method}");
+            command.Append("printf '%s'");
+            for (var start = 0; start < body.Length;)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var count = Math.Min(4096, body.Length - start);
+                if (start + count < body.Length && char.IsHighSurrogate(body[start + count - 1]))
+                    count--;
+                command.Append(" \\\n  ");
+                AppendQuoted(command, body.AsSpan(start, count));
+                start += count;
+            }
+            command.Append(" | \\\n");
+        }
+        command.Append("curl --globoff --proto '=http,https'");
+        command.Append(" \\\n  --url ");
+        AppendQuoted(command, requestInfo.Url);
+        if (body == null && requestInfo.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
+            command.Append(" \\\n  --head");
+        else if (body != null || !requestInfo.Method.Equals("GET", StringComparison.OrdinalIgnoreCase))
+        {
+            command.Append(" \\\n  --request ");
+            AppendQuoted(command, requestInfo.Method);
         }
 
-        // Add headers
+        var hasContentType = false;
         foreach (var header in requestInfo.RequestHeaders)
         {
-            // Skip certain headers that curl adds automatically or are problematic
-            if (ShouldSkipHeader(header.Key))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (RequestReplay.ShouldSkipHeader(header.Key))
                 continue;
-
-            sb.Append($" \\\n  -H '{EscapeSingleQuotes(header.Key)}: {EscapeSingleQuotes(header.Value)}'");
+            command.Append(" \\\n  --header '");
+            AppendEscaped(command, header.Key);
+            command.Append(header.Value.Length == 0 ? ";" : ": ");
+            AppendEscaped(command, header.Value);
+            command.Append('\'');
+            hasContentType |= header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase);
         }
-
-        // Add body if present
-        var bodyContent = requestInfo.RequestBody;
-        if (string.IsNullOrWhiteSpace(bodyContent) && !string.IsNullOrWhiteSpace(requestInfo.RequestBodyPath) && File.Exists(requestInfo.RequestBodyPath))
+        if (body != null)
         {
-            try
+            if (!hasContentType)
+                command.Append(" \\\n  --header 'Content-Type:'");
+            if (pipeBody)
+                command.Append(" \\\n  --data-binary @-");
+            else
             {
-                bodyContent = File.ReadAllText(requestInfo.RequestBodyPath);
-            }
-            catch
-            {
-                bodyContent = string.Empty;
+                command.Append(" \\\n  --data-raw ");
+                AppendQuoted(command, body);
             }
         }
+        return command.ToString();
+    }
 
-        if (!string.IsNullOrWhiteSpace(bodyContent))
+    private static void AppendQuoted(StringBuilder command, ReadOnlySpan<char> value)
+    {
+        command.Append('\'');
+        AppendEscaped(command, value);
+        command.Append('\'');
+    }
+
+    private static void AppendEscaped(StringBuilder command, ReadOnlySpan<char> value)
+    {
+        int quote;
+        while ((quote = value.IndexOf('\'')) >= 0)
         {
-            var escapedBody = EscapeSingleQuotes(bodyContent);
-            sb.Append($" \\\n  --data-raw '{escapedBody}'");
+            command.Append(value[..quote]).Append("'\\''");
+            value = value[(quote + 1)..];
         }
+        command.Append(value);
+    }
+}
 
-        return sb.ToString();
+internal static class RequestReplay
+{
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly HashSet<string> GeneratedHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Host", "Content-Length", "Connection", "Transfer-Encoding", "Accept-Encoding", "Proxy-Connection", "Proxy-Authorization"
+    };
+
+    internal static bool ShouldSkipHeader(string name) => GeneratedHeaders.Contains(name);
+
+    internal static void ValidateUrl(string url)
+    {
+        foreach (var c in url)
+            if (char.IsControl(c))
+                throw new InvalidOperationException("The request URL contains invalid control characters.");
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme is not ("http" or "https")) ||
+            uri.Host.Length == 0)
+            throw new InvalidOperationException("Only absolute HTTP and HTTPS requests can be exported for replay.");
     }
 
-    /// <summary>
-    /// Determines if a header should be skipped in the cURL output.
-    /// </summary>
-    private static bool ShouldSkipHeader(string headerName)
+    internal static async Task<string?> LoadTextAsync(RequestInfo request, CancellationToken cancellationToken)
     {
-        var skipHeaders = new[]
+        cancellationToken.ThrowIfCancellationRequested();
+        var body = request.RequestPayload;
+        if (!body.HasBody)
         {
-            "Host",           // curl sets this automatically
-            "Content-Length", // curl calculates this
-            "Connection",     // curl manages this
-            "Accept-Encoding" // can cause issues with curl
-        };
+            // A request can be observed before the capture callback has committed its body.
+            if (request.RequestHeaders.Any(static header =>
+                header.Key.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
+                (header.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) &&
+                 (!long.TryParse(header.Value.AsSpan().Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var size) || size != 0))))
+                throw new InvalidOperationException("The request body has not been captured; replay would send incomplete data.");
+            return null;
+        }
+        if (!body.IsAvailable || (body.DeclaredBytes.HasValue && body.DeclaredBytes != body.StoredBytes))
+            throw new InvalidOperationException("The complete request body is not available; replay would send incomplete data.");
+        if (!BodyStorage.IsText(body) || (!string.IsNullOrWhiteSpace(body.ContentEncoding) &&
+            !string.Equals(body.ContentEncoding, "identity", StringComparison.OrdinalIgnoreCase)))
+            throw BadReplayBody();
 
-        return skipHeaders.Any(h => string.Equals(h, headerName, StringComparison.OrdinalIgnoreCase));
+        try
+        {
+            await using var stream = BodyStorage.OpenRead(body);
+            if (stream == null || stream.Length != body.StoredBytes)
+                throw new InvalidOperationException("The captured request body is no longer available.");
+            using var reader = new StreamReader(stream, StrictUtf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            var text = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            if (text.Contains('\0'))
+                throw BadReplayBody();
+            return text;
+        }
+        catch (DecoderFallbackException)
+        {
+            throw BadReplayBody();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new InvalidOperationException("The captured request body is no longer available.", ex);
+        }
     }
 
-    /// <summary>
-    /// Escapes single quotes for use in shell commands.
-    /// </summary>
-    private static string EscapeSingleQuotes(string input)
-    {
-        if (string.IsNullOrEmpty(input))
-            return input;
-
-        // Replace single quote with '\''
-        return input.Replace("'", "'\\''");
-    }
+    private static InvalidOperationException BadReplayBody() =>
+        new("The captured request body cannot be represented faithfully as UTF-8 text for replay.");
 }

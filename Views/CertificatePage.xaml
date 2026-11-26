@@ -22,6 +22,11 @@
                     <Label Text="{Binding StatusMessage}" 
                            FontSize="14" 
                            TextColor="{StaticResource TextPrimaryColor}" />
+
+                    <Label Text="{Binding Fingerprint, StringFormat='SHA-256: {0}'}"
+                           IsVisible="{Binding CertificateExists}"
+                           FontSize="13"
+                           LineBreakMode="CharacterWrap" />
                     
                     <Button Text="Actualizar Estado" 
                             Command="{Binding RefreshStatusCommand}"
@@ -38,16 +43,26 @@
                            Style="{StaticResource HeadlineLabelStyle}" 
                            FontSize="18" />
                     
-                    <Button Text="Exportar Certificado (.cer)" 
-                            Command="{Binding ExportCertificateCommand}"
+                    <Button Text="Exportar certificado público (.cer)"
+                            Command="{Binding ExportDerCommand}"
+                            IsEnabled="{Binding CertificateExists}"
                             Style="{StaticResource PrimaryButtonStyle}" />
                     
-                    <Button Text="Instalar Certificado (Automatico)" 
+                    <Button Text="Exportar certificado público (.pem)"
+                            Command="{Binding ExportPemCommand}"
+                            IsEnabled="{Binding CertificateExists}"
+                            Style="{StaticResource PrimaryButtonStyle}" />
+
+                    <Button Text="Confiar en el certificado raíz"
                             Command="{Binding InstallCertificateCommand}"
+                            IsVisible="{Binding ManagesTrustInApp}"
+                            IsEnabled="{Binding CanChangeTrust}"
                             Style="{StaticResource SuccessButtonStyle}" />
                     
-                    <Button Text="Desinstalar Certificado" 
+                    <Button Text="Retirar confianza del certificado raíz"
                             Command="{Binding UninstallCertificateCommand}"
+                            IsVisible="{Binding ManagesTrustInApp}"
+                            IsEnabled="{Binding CanChangeTrust}"
                             Style="{StaticResource DangerButtonStyle}" />
                 </VerticalStackLayout>
             </Border>
@@ -77,9 +92,9 @@
                     <Label FontSize="13" LineBreakMode="WordWrap" TextColor="{StaticResource WarningTextColor}">
                         <Label.FormattedText>
                             <FormattedString>
-                                <Span Text="Para inspeccionar trafico HTTPS, ProxyGuy necesita actuar como intermediario. " />
-                                <Span Text="Esto requiere que tu sistema confie en el certificado raiz de ProxyGuy. " />
-                                <Span Text="Sin esto, los navegadores mostraran advertencias de seguridad." FontAttributes="Bold" />
+                                <Span Text="Sólo los hosts con una regla SSL habilitada se descifran. " />
+                                <Span Text="Confía en el certificado raíz sólo si deseas inspeccionar esos hosts. " />
+                                <Span Text="El resto de las conexiones HTTPS no necesitan confiar en ProxyGuy." FontAttributes="Bold" />
                             </FormattedString>
                         </Label.FormattedText>
                     </Label>

@@ -8,14 +8,30 @@ namespace ProxyGuy.ViewModels;
 
 public partial class BreakpointViewModel : ObservableObject
 {
-    public ObservableCollection<BreakpointRule> Rules => BreakpointManager.Instance.Rules;
-    public ObservableCollection<PausedSession> PausedSessions => BreakpointManager.Instance.PausedSessions;
+    public ReadOnlyObservableCollection<BreakpointRule> Rules => BreakpointManager.Instance.Rules;
+    public ReadOnlyObservableCollection<PausedSession> PausedSessions => BreakpointManager.Instance.PausedSessions;
+    public string PauseDescription =>
+        $"A paused request is canceled after {BreakpointManager.PauseTimeout.TotalSeconds:0} seconds. Resume sends it; Abort cancels it.";
 
     [ObservableProperty]
     private PausedSession? selectedSession;
 
     [ObservableProperty]
     private string newPattern = "";
+
+    partial void OnSelectedSessionChanged(PausedSession? oldValue, PausedSession? newValue)
+    {
+        if (oldValue is not null)
+            oldValue.Closed -= OnSessionClosed;
+        if (newValue is not null)
+            newValue.Closed += OnSessionClosed;
+    }
+
+    private void OnSessionClosed(PausedSession session)
+    {
+        if (SelectedSession == session)
+            SelectedSession = null;
+    }
 
     [RelayCommand]
     private void AddRule()
@@ -26,25 +42,32 @@ public partial class BreakpointViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void RemoveRule(BreakpointRule rule)
+    private void RemoveRule(BreakpointRule? rule)
     {
-         if (rule == null) return;
-         BreakpointManager.Instance.RemoveRule(rule);
+        if (rule is not null)
+            BreakpointManager.Instance.RemoveRule(rule);
+    }
+
+    [RelayCommand]
+    private void ToggleRule(BreakpointRule? rule)
+    {
+        if (rule is not null)
+            BreakpointManager.Instance.ToggleRule(rule);
     }
 
     [RelayCommand]
     private void Resume()
     {
-        if (SelectedSession == null) return;
-        BreakpointManager.Instance.ResumeSession(SelectedSession);
-        SelectedSession = null; // Clear selection
+        if (SelectedSession is not { } session) return;
+        BreakpointManager.Instance.ResumeSession(session);
+        SelectedSession = null;
     }
 
     [RelayCommand]
     private void Abort()
     {
-        if (SelectedSession == null) return;
-        BreakpointManager.Instance.AbortSession(SelectedSession);
+        if (SelectedSession is not { } session) return;
+        BreakpointManager.Instance.AbortSession(session);
         SelectedSession = null;
     }
 }

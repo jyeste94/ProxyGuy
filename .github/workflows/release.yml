@@ -26,8 +26,16 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore
 
+      - name: Run portable regressions
+        run: dotnet test tests/ProxyGuy.Tests/ProxyGuy.Tests.csproj -c Release --no-restore
+
       - name: Publish Windows build
-        run: dotnet publish ProxyGuy.csproj -c Release -f net8.0-windows10.0.19041.0 -r win10-x64 --self-contained false -p:EnableMsixTooling=true -p:PublishSingleFile=true -o artifacts/win
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -property installationPath
+          $pri = Get-ChildItem "$vs\MSBuild\Microsoft\VisualStudio" -Filter Microsoft.Build.Packaging.Pri.Tasks.dll -Recurse |
+            Select-Object -First 1 -ExpandProperty DirectoryName
+          if (-not $pri) { throw "Visual Studio AppxPackage build tooling not found." }
+          dotnet publish ProxyGuy.csproj -c Release -f net8.0-windows10.0.19041.0 -r win10-x64 --self-contained false "-p:AppxMSBuildToolsPath=$pri/" -p:EnableMsixTooling=true -p:PublishSingleFile=true -o artifacts/win
 
       - name: Compress artifact
         run: |

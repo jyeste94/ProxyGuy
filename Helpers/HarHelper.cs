@@ -1,7 +1,5 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
+using System.Globalization;
+using System.Text.Json;
 using ProxyGuy.Models;
 using ProxyGuy.Models.Har;
 
@@ -9,145 +7,174 @@ namespace ProxyGuy.Helpers;
 
 public static class HarHelper
 {
-    public static async Task<HarRoot> CreateHarAsync(RequestInfo info)
+    public static async Task WriteAsync(Stream destination, IEnumerable<RequestInfo> requests,
+        bool redact, CancellationToken cancellationToken = default)
     {
-        return await CreateHarAsync(new[] { info });
-    }
-
-    public static async Task<HarRoot> CreateHarAsync(IEnumerable<RequestInfo> infos)
-    {
-        var root = new HarRoot();
-        foreach (var info in infos.OrderBy(i => i.Time))
+        cancellationToken.ThrowIfCancellationRequested();
+        using var writer = new Utf8JsonWriter(destination);
+        writer.WriteStartObject();
+        writer.WriteStartObject("log");
+        writer.WriteString("version", "1.2");
+        writer.WriteStartObject("creator");
+        writer.WriteString("name", "ProxyGuy");
+        writer.WriteString("version", "1.0");
+        writer.WriteEndObject();
+        writer.WriteStartArray("entries");
+        foreach (var info in requests)
         {
-            root.Log.Entries.Add(await CreateEntryAsync(info));
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = await CreateEntryAsync(info, redact, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            JsonSerializer.Serialize(writer, entry, HarJsonContext.Default.HarEntry);
+            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        return root;
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteEndObject();
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<HarEntry> CreateEntryAsync(RequestInfo info)
+    private static async Task<HarEntry> CreateEntryAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
     {
+        var duration = info.Duration?.TotalMilliseconds;
+        var wait = info.Ttfb?.TotalMilliseconds ?? duration ?? 0;
+        var receive = Math.Max(0, (duration ?? wait) - wait);
         return new HarEntry
         {
-            StartedDateTime = info.Time.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-            Time = info.Duration?.TotalMilliseconds ?? 0,
-            Request = await CreateRequestAsync(info),
-            Response = await CreateResponseAsync(info),
-            Cache = new HarCache(),
-            Timings = new HarTimings
-            {
-                // We don't track granular timings yet, so everything is 'wait'
-                Wait = info.Duration?.TotalMilliseconds ?? 0
-            }
+            StartedDateTime = info.Time.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+            Time = wait + receive,
+            Request = await CreateRequestAsync(info, redact, cancellationToken).ConfigureAwait(false),
+            Response = await CreateResponseAsync(info, redact, cancellationToken).ConfigureAwait(false),
+            Timings = new HarTimings { Wait = wait, Receive = receive }
         };
     }
 
-    private static async Task<HarRequest> CreateRequestAsync(RequestInfo info)
+    private static async Task<HarRequest> CreateRequestAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
     {
-        var req = new HarRequest
+        var payload = info.RequestPayload;
+        var request = new HarRequest
         {
             Method = info.Method,
-            Url = info.Url,
-            HttpVersion = "HTTP/1.1" // We assume 1.1 for now
+            Url = redact ? RedactUrl(info.Url) : info.Url,
+            HttpVersion = info.Protocol,
+            BodySize = info.RequestSizeBytes
         };
-
-        if (Uri.TryCreate(info.Url, UriKind.Absolute, out var requestUri))
+        if (!redact)
         {
-            var query = requestUri.Query;
-            if (!string.IsNullOrWhiteSpace(query))
+            if (Uri.TryCreate(info.Url, UriKind.Absolute, out var uri))
+                foreach (var parameter in TrafficAuthority.ParseQuery(uri.Query))
+                    request.QueryString.Add(new HarQueryParam { Name = parameter.Key, Value = parameter.Value });
+
+            foreach (var header in info.RequestHeaders)
             {
-                foreach (var pair in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
-                {
-                    var parts = pair.Split('=', 2);
-                    var name = Uri.UnescapeDataString(parts[0]);
-                    var value = parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : string.Empty;
-                    req.QueryString.Add(new HarQueryParam { Name = name, Value = value });
-                }
+                request.Headers.Add(new HarHeader { Name = header.Key, Value = header.Value });
+                if (header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
+                    foreach (var cookie in header.Value.Split(';'))
+                        AddCookie(request.Cookies, cookie.AsSpan());
             }
         }
 
-        // Headers
-        req.Headers = info.RequestHeaders
-            .Select(h => new HarHeader { Name = h.Key, Value = h.Value })
-            .ToList();
-
-        // Cookies (simple parsing)
-        // Ideally we parse Cookie header
-        var cookieHeader = info.RequestHeaders.FirstOrDefault(h => h.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase));
-        if (cookieHeader.Key != null) 
-        {
-             // Simple split, not full RFC compliance
-             var parts = cookieHeader.Value.Split(';');
-             foreach(var part in parts)
-             {
-                 var kv = part.Trim().Split('=');
-                 if (kv.Length == 2)
-                 {
-                     req.Cookies.Add(new HarCookie { Name = kv[0], Value = kv[1] });
-                 }
-             }
-        }
-
-        // Body
-        var body = await BodyStorage.LoadBodyAsync(info.RequestBodyPath, info.RequestBody);
-        if (!string.IsNullOrEmpty(body))
-        {
-            req.PostData = new HarPostData
-            {
-                MimeType = req.Headers.FirstOrDefault(h => h.Name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))?.Value ?? "text/plain",
-                Text = body
-            };
-            req.BodySize = body.Length;
-        }
-        else
-        {
-            req.BodySize = 0;
-        }
-
-        req.HeadersSize = -1; // Not calculating exact raw header size
-
-        return req;
+        var (text, base64, comment) = await ReadBodyAsync(payload, redact, cancellationToken).ConfigureAwait(false);
+        if (text != null)
+            request.PostData = new HarPostData { MimeType = payload.ContentType ?? "text/plain", Text = text };
+        request.BodyBase64 = base64;
+        request.Comment = base64 == null ? comment : "Binary request bytes are in the _bodyBase64 extension.";
+        return request;
     }
 
-    private static async Task<HarResponse> CreateResponseAsync(RequestInfo info)
+    private static async Task<HarResponse> CreateResponseAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
     {
-        var res = new HarResponse
+        var payload = info.ResponsePayload;
+        var response = new HarResponse
         {
             Status = info.StatusCode,
-            StatusText = info.Status ?? "",
-            HttpVersion = "HTTP/1.1"
+            StatusText = redact ? "" : info.ReasonPhrase,
+            HttpVersion = info.ResponseProtocol,
+            BodySize = info.ResponseSizeBytes
         };
-
-        // Headers
-        res.Headers = info.ResponseHeaders
-            .Select(h => new HarHeader { Name = h.Key, Value = h.Value })
-            .ToList();
-
-        // Cookies (simple parsing from Set-Cookie)
-        var setCookies = info.ResponseHeaders.Where(h => h.Key.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase));
-        foreach (var sc in setCookies)
+        if (!redact)
         {
-             // Very naive parsing: just taking name=value part before first semicolon
-             var firstPart = sc.Value.Split(';').FirstOrDefault();
-             if (firstPart != null)
-             {
-                 var kv = firstPart.Trim().Split('=');
-                 if (kv.Length >= 2)
-                 {
-                      res.Cookies.Add(new HarCookie { Name = kv[0], Value = kv[1] });
-                 }
-             }
+            foreach (var header in info.ResponseHeaders)
+            {
+                response.Headers.Add(new HarHeader { Name = header.Key, Value = header.Value });
+                if (header.Key.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
+                    AddSetCookie(response.Cookies, header.Value.AsSpan());
+                else if (header.Key.Equals("Location", StringComparison.OrdinalIgnoreCase) && response.RedirectURL.Length == 0)
+                    response.RedirectURL = header.Value;
+            }
         }
 
-        // Body
-        var body = await BodyStorage.LoadBodyAsync(info.ResponseBodyPath, info.ResponseBody);
-        res.Content.Text = body;
-        res.Content.Size = body?.Length ?? 0;
-        res.Content.MimeType = res.Headers.FirstOrDefault(h => h.Name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))?.Value ?? "";
-        
-        res.BodySize = res.Content.Size;
-        res.HeadersSize = -1;
+        var (text, base64, comment) = await ReadBodyAsync(payload, redact, cancellationToken).ConfigureAwait(false);
+        response.Content.Size = payload.StoredBytes ?? info.ResponseSizeBytes;
+        response.Content.MimeType = redact ? "" : payload.ContentType ?? "";
+        response.Content.Text = text ?? base64;
+        response.Content.Encoding = base64 == null ? null : "base64";
+        response.Content.Comment = comment;
+        return response;
+    }
 
-        return res;
+    private static string RedactUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme is not ("http" or "https")) ||
+            uri.Host.Length == 0)
+            return "";
+
+        return uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
+    }
+
+    private static void AddSetCookie(List<HarCookie> cookies, ReadOnlySpan<char> value)
+    {
+        var separator = value.IndexOf(';');
+        AddCookie(cookies, separator < 0 ? value : value[..separator]);
+    }
+
+    private static void AddCookie(List<HarCookie> cookies, ReadOnlySpan<char> value)
+    {
+        var separator = value.IndexOf('=');
+        if (separator <= 0)
+            return;
+        var name = value[..separator].Trim();
+        if (!name.IsEmpty)
+            cookies.Add(new HarCookie { Name = name.ToString(), Value = value[(separator + 1)..].Trim().ToString() });
+    }
+
+    private static async Task<(string? Text, string? Base64, string? Comment)> ReadBodyAsync(
+        CapturedBody body, bool redact, CancellationToken cancellationToken)
+    {
+        if (!body.HasBody)
+            return default;
+        if (redact)
+            return (null, null, "Body omitted by export privacy settings.");
+        if (!body.IsAvailable)
+            return (null, null, body.StateText);
+        if (body.StoredBytes is not { } stored || (body.DeclaredBytes is { } declared && stored != declared))
+            return (null, null, "The complete body was not captured.");
+
+        const string noBytes = "Body is no longer retained.";
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(body.ContentType) && BodyStorage.IsText(body) &&
+                (string.IsNullOrWhiteSpace(body.ContentEncoding) ||
+                 string.Equals(body.ContentEncoding, "identity", StringComparison.OrdinalIgnoreCase)))
+            {
+                var text = await BodyStorage.LoadTextAsync(body, cancellationToken).ConfigureAwait(false);
+                if (!text.Contains('\uFFFD') && !text.Contains('\0'))
+                    return (text, null, null);
+            }
+
+            await using var stream = BodyStorage.OpenRead(body);
+            if (stream == null)
+                return (null, null, noBytes);
+            if (stream.Length != stored)
+                return (null, null, "The complete body is no longer retained.");
+            var bytes = GC.AllocateUninitializedArray<byte>(stored);
+            await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+            return (null, Convert.ToBase64String(bytes), null);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Snapshot metadata can outlive files evicted from the live session.
+            return (null, null, noBytes);
+        }
     }
 }
