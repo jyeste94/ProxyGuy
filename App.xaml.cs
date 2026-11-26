@@ -12,6 +12,7 @@ public partial class App : Application
 
     public App(IServiceProvider services)
     {
+        LabLifecycle.Start();
         InitializeComponent();
         _workspace = services.GetRequiredService<MainViewModel>();
         MainPage = services.GetRequiredService<AppShell>();
@@ -27,6 +28,13 @@ public partial class App : Application
     protected override Window CreateWindow(IActivationState? activationState)
     {
         var window = base.CreateWindow(activationState);
+        var diagnostics = LabLifecycle.IsEnabled;
+        ulong windowId = 0;
+        if (diagnostics)
+        {
+            window.Activated += (_, _) => LabLifecycle.WindowActivated(windowId);
+            window.Deactivated += (_, _) => LabLifecycle.WindowDeactivated(windowId);
+        }
 #if WINDOWS
         var closeStarted = false;
         var closeReady = false;
@@ -34,12 +42,20 @@ public partial class App : Application
         {
             var native = (Microsoft.UI.Xaml.Window)window.Handler!.PlatformView!;
             var appWindow = native.AppWindow;
+            if (diagnostics)
+            {
+                windowId = appWindow.Id.Value;
+                LabLifecycle.WindowCreated(windowId);
+            }
             appWindow.Closing += async (_, args) =>
             {
+                // AppWindow reports an observed close, not the sender of WM_CLOSE.
+                if (diagnostics) LabLifecycle.WindowClosing(windowId, closeDeferred: !closeReady);
                 if (closeReady) return;
                 args.Cancel = true;
                 if (closeStarted) return;
                 closeStarted = true;
+                if (diagnostics) LabLifecycle.ShutdownRequested(LabLifecycleSource.AppWindowClosing, windowId);
                 try
                 {
                     var prefs = UiPreferences.Current;
@@ -51,6 +67,7 @@ public partial class App : Application
                 finally
                 {
                     closeReady = true;
+                    if (diagnostics) LabLifecycle.WindowCloseResumed(windowId);
                     native.Close();
                 }
             };
@@ -66,10 +83,20 @@ public partial class App : Application
                 }
             };
         };
-        window.Destroying += (_, _) => _workspace.Close();
+        window.Destroying += (_, _) =>
+        {
+            if (diagnostics) LabLifecycle.WindowDestroyed(windowId);
+            _workspace.Close();
+        };
 #else
+        if (diagnostics) window.Created += (_, _) => LabLifecycle.WindowCreated(windowId);
         window.Destroying += async (_, _) =>
         {
+            if (diagnostics)
+            {
+                LabLifecycle.WindowDestroyed(windowId);
+                LabLifecycle.ShutdownRequested(LabLifecycleSource.WindowDestroying, windowId);
+            }
             try { await _workspace.ShutDownAsync(); }
             catch (Exception ex) { CrashLogger.Log("Workspace shutdown", ex); }
         };

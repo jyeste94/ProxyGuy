@@ -1,4 +1,5 @@
 ﻿using Microsoft.UI.Xaml;
+using ProxyGuy.Services;
 
 // To learn more about WinUI, the WinUI project structure,
 // and more about our project templates, see: http://aka.ms/winui-project-info.
@@ -16,8 +17,13 @@ namespace ProxyGuy.WinUI
         /// </summary>
         public App()
         {
+            LabLifecycle.Start();
             this.InitializeComponent();
-            UnhandledException += (_, args) => CrashLogger.Log("WinUI unhandled exception", args.Exception);
+            UnhandledException += (_, args) =>
+            {
+                LabLifecycle.WinUiUnhandledException(args.Exception);
+                CrashLogger.Log("WinUI unhandled exception", args.Exception);
+            };
         }
 
         protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();
