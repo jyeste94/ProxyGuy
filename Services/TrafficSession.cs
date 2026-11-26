@@ -186,7 +186,43 @@ public sealed class TrafficSession
 
     internal RequestInfo[] Snapshot()
     {
-        lock (_gate) return _entries.Values.Select(entry => entry.Info).ToArray();
+        lock (_gate) return ReadSnapshot(null);
+    }
+
+    internal RequestInfo[] SnapshotAuthority(string authority)
+    {
+        lock (_gate) return ReadSnapshot(authority);
+    }
+
+    internal RequestInfo[] SnapshotSelected(IReadOnlyList<long> selectedIds)
+    {
+        if (selectedIds.Count == 0) return [];
+        lock (_gate)
+        {
+            var selected = new RequestInfo[selectedIds.Count];
+            var count = 0;
+            for (int i = 0; i < selectedIds.Count; i++)
+                if (_entries.TryGetValue(selectedIds[i], out var entry)) selected[count++] = entry.Info;
+            if (count != selected.Length) Array.Resize(ref selected, count);
+            return selected;
+        }
+    }
+
+    // Called under _gate; only copy the selected authority rather than the whole ledger.
+    private RequestInfo[] ReadSnapshot(string? authority)
+    {
+        if (authority == null)
+        {
+            var all = new RequestInfo[_entries.Count];
+            var index = 0;
+            foreach (var entry in _entries.Values) all[index++] = entry.Info;
+            return all;
+        }
+        if (!_authorityIds.TryGetValue(authority, out var ids)) return [];
+        var matching = new RequestInfo[ids.Count];
+        var position = 0;
+        foreach (var id in ids) matching[position++] = _entries[id].Info;
+        return matching;
     }
 
     internal long StructureVersion => _structure.Version;
@@ -302,19 +338,7 @@ public sealed class TrafficSession
                 foreach (var id in _changed) requests[index++] = _entries[id].Info;
             }
             else if (requiredMethod >= 0 && _methodCounts[requiredMethod] == 0) requests = [];
-            else if (authority == null)
-            {
-                requests = new RequestInfo[_entries.Count];
-                int index = 0;
-                foreach (var entry in _entries.Values) requests[index++] = entry.Info;
-            }
-            else if (_authorityIds.TryGetValue(authority, out var ids))
-            {
-                requests = new RequestInfo[ids.Count];
-                int index = 0;
-                foreach (var id in ids) requests[index++] = _entries[id].Info;
-            }
-            else requests = [];
+            else requests = ReadSnapshot(authority);
             var resetsDomains = _reset && appliedDomainVersion != _domainVersion;
             var domains = resetsDomains ? _domains.Values.ToArray() : _dirtyDomains.Select(key =>
                 _domains.TryGetValue(key, out var stats) ? stats : new DomainStatistics(key, 0, 0, 0, default)).ToArray();

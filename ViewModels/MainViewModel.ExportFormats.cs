@@ -31,7 +31,7 @@ public partial class MainViewModel
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveSelectedRawAsync() => RunExportAsync(async token =>
     {
-        var requests = SnapshotRows(SelectedIds);
+        var requests = _session.SnapshotSelected(SelectedIds);
         if (requests.Length == 0) { Notice = "Select the requests to export as raw HTTP."; return; }
         var page = Shell.Current?.CurrentPage;
         if (page == null || !await page.DisplayAlert("Export reconstructed HTTP?",

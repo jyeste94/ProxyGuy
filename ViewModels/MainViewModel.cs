@@ -384,7 +384,7 @@ public partial class MainViewModel : ObservableObject
         var key = domain?.Name ?? SelectedDomainKey;
         if (key == null || Shell.Current?.CurrentPage is not { } page) return;
         if (!await page.DisplayAlert("Clear domain?", $"Remove all requests for {key}.", "Clear", "Cancel")) return;
-        _session.Remove(_session.Snapshot().Where(info => info.Domain == key).Select(info => info.Sequence));
+        _session.Remove(_session.SnapshotAuthority(key).Select(static info => info.Sequence));
     }
 
     [RelayCommand]

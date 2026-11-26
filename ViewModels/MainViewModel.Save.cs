@@ -28,12 +28,12 @@ public partial class MainViewModel
 
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveSelectedHarAsync() =>
-        SaveHarAsync("Selected", () => SnapshotRows(SelectedIds));
+        SaveHarAsync("Selected", () => _session.SnapshotSelected(SelectedIds));
 
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveDomainHarAsync(DomainEntry? domain) =>
         SaveHarAsync("Domain", () => (domain?.Name ?? SelectedDomainKey) is { } key
-            ? _session.Snapshot().Where(info => info.Domain == key).ToArray() : []);
+            ? _session.SnapshotAuthority(key) : []);
 
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveFilteredHarAsync() =>
@@ -127,12 +127,6 @@ public partial class MainViewModel
         });
         Notice = $"Exported {requests.Length:N0} requests to {(redact ? "redacted HAR" : "HAR")}.";
     });
-
-    private RequestInfo[] SnapshotRows(IEnumerable<long> selection)
-    {
-        var ids = selection.ToHashSet();
-        return ids.Count == 0 ? [] : _session.Snapshot().Where(info => ids.Contains(info.Sequence)).ToArray();
-    }
 
     private static void SortForExport(RequestInfo[] requests) => Array.Sort(requests, static (left, right) =>
     {

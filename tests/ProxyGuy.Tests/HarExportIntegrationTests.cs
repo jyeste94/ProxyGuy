@@ -57,14 +57,12 @@ public sealed class HarExportIntegrationTests
             Assert.True(session.Publish(CreateRequest(i, session.Generation)));
 
         var filter = new TrafficFilter(null, "All", "POST", null, "", false, "", "", "", "");
-        var selected = Enumerable.Range(1, 100).Select(static i => 4L * i).ToHashSet();
-        var retained = session.Snapshot();
         var snapshot = scope switch
         {
-            "Selected" => retained.Where(row => selected.Contains(row.Sequence)).ToArray(),
-            "Domain" => retained.Where(row => row.Domain == FirstDomain).ToArray(),
-            "Filtered" => retained.Where(row => filter.Matches(row, Started)).ToArray(),
-            "Session" => retained,
+            "Selected" => session.SnapshotSelected(Enumerable.Range(1, 100).Select(static i => 4L * i).Append(401).ToArray()),
+            "Domain" => session.SnapshotAuthority(FirstDomain),
+            "Filtered" => session.Snapshot().Where(row => filter.Matches(row, Started)).ToArray(),
+            "Session" => session.Snapshot(),
             _ => throw new ArgumentOutOfRangeException(nameof(scope))
         };
         Assert.Equal(expectedCount, snapshot.Length);
