@@ -32,6 +32,8 @@ public partial class MainPage : ContentPage
         viewModel.JumpRequested += TableControl.Jump;
         viewModel.RequestsAppended += () => TableControl.Jump(true);
         viewModel.RestoreSelectionRequested += TableControl.RestoreSelection;
+        viewModel.ProjectionChanging += TableControl.SaveViewport;
+        viewModel.ProjectionChanged += TableControl.RestoreViewport;
         viewModel.RealizedRows = () => TableControl.RealizedRowCount;
 #if WINDOWS
         TrackMouseSplitter(SidebarDivider, () => UiPreferences.Current.SidebarWidth, ApplySidebarDrag);

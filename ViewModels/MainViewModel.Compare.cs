@@ -1,5 +1,4 @@
 using CommunityToolkit.Mvvm.Input;
-using ProxyGuy.Models;
 using ProxyGuy.Views;
 
 namespace ProxyGuy.ViewModels;
@@ -9,14 +8,14 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task CompareSelected()
     {
-        if (SelectedRequests.Count != 2 || SelectedRequests[0] is not RequestItem first ||
-            SelectedRequests[1] is not RequestItem second || first.Id == second.Id)
+        var selection = SelectedIds;
+        if (selection.Count != 2 || selection[0] == selection[1])
         {
             Notice = "Select exactly two requests to compare.";
             return;
         }
 
-        if (!_session.TryGet(first.Id, out var left) || !_session.TryGet(second.Id, out var right))
+        if (!_session.TryGet(selection[0], out var left) || !_session.TryGet(selection[1], out var right))
         {
             Notice = "One or both selected requests are no longer retained.";
             return;

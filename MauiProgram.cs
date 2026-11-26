@@ -22,7 +22,10 @@ namespace ProxyGuy
 
 #if WINDOWS
                 builder.ConfigureMauiHandlers(handlers =>
-                    handlers.AddHandler<Views.Controls.CodeSurface, Views.Controls.CodeSurfaceHandler>());
+                {
+                    handlers.AddHandler<Views.Controls.CodeSurface, Views.Controls.CodeSurfaceHandler>();
+                    handlers.AddHandler<Views.Controls.TrafficViewport, Views.Controls.TrafficViewportHandler>();
+                });
 #endif
 
                 builder.Logging.AddDebug();

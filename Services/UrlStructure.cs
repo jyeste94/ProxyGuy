@@ -19,16 +19,17 @@ internal readonly record struct UrlScope(string Authority, string Path, bool Exa
 
 internal static class UrlStructure
 {
-    internal static ReadOnlySpan<char> Route(string? target)
+    internal static ReadOnlyMemory<char> RoutePath(string? target)
     {
-        if (string.IsNullOrEmpty(target) || target[0] != '/') return "/";
-        var span = target.AsSpan();
-        var end = span.IndexOfAny('?', '#');
-        return end < 0 ? span : span[..end];
+        if (string.IsNullOrEmpty(target) || target[0] != '/') return "/".AsMemory();
+        var end = target.AsSpan().IndexOfAny('?', '#');
+        return end < 0 ? target.AsMemory() : target.AsMemory(0, end);
     }
 
-    // Materialize only the current level. URL matching is ordinal against the original encoded
-    // path, so %2F, empty segments, case and repeated queries never merge ledger rows.
+    internal static ReadOnlySpan<char> Route(string? target) => RoutePath(target).Span;
+
+    // Scan oracle for parity tests. Matching is ordinal against the original encoded path, so
+    // %2F, empty segments, case and repeated queries never merge ledger rows.
     internal static UrlStructureNode[] Children(IEnumerable<RequestInfo> requests, UrlScope? parent, CancellationToken stop)
     {
         if (parent is { Exact: true }) return [];
@@ -47,6 +48,7 @@ internal static class UrlStructure
             Increment(counts, (next < 0 ? path : path[..(offset + 1 + next)]).ToString());
         }
         if (parent is not { } node) return counts.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(p => p.Key, StringComparer.Ordinal)
             .Select(p => new UrlStructureNode(p.Key, p.Key, "", false, p.Value)).ToArray();
         var rows = new List<UrlStructureNode>(counts.Count + 1);
         if (exact > 0) rows.Add(new("This endpoint", node.Authority, node.Path, true, exact));

@@ -3,13 +3,25 @@ using System.Text.Json;
 
 namespace ProxyGuy.Services;
 
-internal enum WorkspaceMeasure { CaptureToUi, Dispatch, Batch, Filter, DomainSelection, RequestSelection, Inspector, DirtyRows, RealizedRows }
+internal enum WorkspaceMeasure
+{
+    CaptureToUi, Dispatch, Batch, Filter, DomainSelection, RequestSelection, Inspector,
+    FilterDebounce, FilterSchedule, FilterCompile, FilterCandidates, FilterEvaluate, FilterProjection, FilterOrder, FilterApply,
+    LayoutCallback, CompositionCallback, RowCreate, RowRebind,
+    DirtyRows, RealizedRows, RowModels, RowModelsCreated
+}
 
 // Enabled only in validation builds. No traffic metadata is logged, and the UI never writes the file.
 internal sealed class WorkspaceMetrics : IAsyncDisposable
 {
     private const int MaxSamples = 8192;
-    private static readonly string[] Names = ["captureToUi", "dispatch", "batch", "filter", "domainSelection", "requestSelection", "inspector", "dirtyRows", "realizedRows"];
+    private static readonly string[] Names =
+    [
+        "captureToUi", "dispatch", "batch", "filter", "domainSelection", "requestSelection", "inspector",
+        "filterDebounce", "filterSchedule", "filterCompile", "filterCandidates", "filterEvaluate", "filterProjection", "filterOrder", "filterApply",
+        "layoutCallback", "compositionCallback", "rowCreate", "rowRebind",
+        "dirtyRows", "realizedRows", "rowModels", "rowModelsCreated"
+    ];
     private readonly Samples[] _samples = Names.Select(_ => new Samples()).ToArray();
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _writer;
@@ -94,6 +106,8 @@ internal sealed class WorkspaceMetrics : IAsyncDisposable
                     kind = "counters", utc, fromUtc = lastUtc, seconds = elapsed,
                     cpuPercentOfMachine = (cpu - lastCpu) / (Math.Max(elapsed, .001) * 10 * Environment.ProcessorCount),
                     workingSetBytes = process.WorkingSet64, managedBytes = GC.GetTotalMemory(false),
+                    privateBytes = process.PrivateMemorySize64, totalAllocatedBytes = allocated,
+                    committedAfterGcBytes = GC.GetGCMemoryInfo().TotalCommittedBytes,
                     heapAfterGcBytes = GC.GetGCMemoryInfo().HeapSizeBytes,
                     allocationBytesPerSecond = (allocated - lastAllocated) / Math.Max(elapsed, .001),
                     gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2),

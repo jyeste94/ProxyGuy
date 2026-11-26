@@ -9,7 +9,8 @@ namespace ProxyGuy.Services;
 internal sealed class TrafficFilter
 {
     private readonly Clause[][] _groups;
-    private readonly record struct Clause(Predicate<RequestInfo>? Metadata, Predicate<string?>? Body, int Sides, bool Negated)
+    private readonly record struct Clause(Predicate<RequestInfo>? Metadata, Predicate<string?>? Body, int Sides,
+        bool Negated, int MethodSlot = -1)
     {
         public async ValueTask<bool> MatchBodyAsync(RequestInfo row, CancellationToken stop)
         {
@@ -65,10 +66,23 @@ internal sealed class TrafficFilter
         _groups = regex && !string.IsNullOrWhiteSpace(query)
             ? [[new Clause(Text(r => r.Url, query, "regex"), null, 0, false)]] : Parse(query);
         ReadsBodies = _groups.Any(group => group.Any(clause => clause.Body != null));
+        RequiredMethod = TrafficSession.MethodSlot(method);
+        if (RequiredMethod < 0 && _groups.Length == 1)
+            foreach (var clause in _groups[0])
+                if (clause.MethodSlot >= 0)
+                {
+                    RequiredMethod = clause.MethodSlot;
+                    break;
+                }
     }
 
     internal bool IsTimeRelative => _age.HasValue || _today;
     internal bool ReadsBodies { get; }
+    internal int RequiredMethod { get; }
+    internal bool MatchesEverything => _domain is null && _source == "All Traffic" &&
+        (_method is null or "All") && (_status is null or "All") && _contentType.Length == 0 &&
+        !IsTimeRelative && !_minSize.HasValue && !_maxSize.HasValue && _groups.Length == 0 &&
+        _excluded is null && _structure is null;
 
     private bool MatchesFastFilters(RequestInfo item, DateTime now)
     {
@@ -178,7 +192,10 @@ internal sealed class TrafficFilter
                 "pinned" => throw new FormatException("pinned: requires true or false."),
                 _ => Text(r => r.Url, term)
             };
-            clauses.Add(new Clause(match, null, 0, exclude));
+            var methodSlot = field == "method" && !exclude
+                ? TrafficSession.MethodSlot(value.Length > 1 && value[0] == '=' ? value[1..] : value)
+                : -1;
+            clauses.Add(new Clause(match, null, 0, exclude, methodSlot));
         }
         if (clauses.Count > 0) groups.Add(clauses.ToArray());
         else if (groups.Count > 0) throw new FormatException("OR requires a clause on both sides.");

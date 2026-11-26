@@ -8,6 +8,11 @@ public partial class RequestTable : ContentView
     public RequestTable()
     {
         InitializeComponent();
+        RequestsCollection.SelectionChanged += ids => Workspace?.SetSelection(ids);
+        RequestsCollection.UserScrolledBack += () =>
+        {
+            if (Workspace is { FollowLive: true, IsProjecting: false } vm) vm.FollowLive = false;
+        };
     }
 
     private MainViewModel? Workspace => BindingContext as MainViewModel;
@@ -16,33 +21,27 @@ public partial class RequestTable : ContentView
 
     public void Jump(bool latest)
     {
-        if (!IsVisible || Workspace is not { VisibleRequests.Count: > 0 } vm) return;
-        var rows = vm.VisibleRequests;
-        if (vm.DisplayOrder.Column == "ID")
-        {
-            var end = latest != vm.DisplayOrder.Descending;
-            RequestsCollection.ScrollTo(end ? rows.Count - 1 : 0, position: end ? ScrollToPosition.End : ScrollToPosition.Start, animate: false);
-        }
-        else
-        {
-            var target = latest ? rows.MaxBy(row => row.Id) : rows.MinBy(row => row.Id);
-            RequestsCollection.ScrollTo(target, position: ScrollToPosition.Center, animate: false);
-        }
+        if (!IsVisible || Workspace is not { } vm) return;
+        RequestsCollection.Jump(vm.VisibleRequests.EdgeIndex(latest), latest);
     }
 
     public void RestoreSelection()
     {
-        if (Workspace is { } vm) RequestsCollection.UpdateSelectedItems(vm.SelectedRequests);
+        if (Workspace is { } vm) RequestsCollection.RestoreSelection(vm.SelectedIds);
     }
 
-    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e) =>
-        Workspace?.SetSelection(e.CurrentSelection.ToList());
-
-    private void OnScrolled(object? sender, ItemsViewScrolledEventArgs e)
+    internal void SaveViewport()
     {
-        if (Workspace is { FollowLive: true, IsProjecting: false } vm &&
-            e.VerticalDelta < 0 && e.LastVisibleItemIndex < vm.VisibleRequests.Count - 1)
-            vm.FollowLive = false;
+        if (IsVisible && Workspace is { FollowLive: false }) RequestsCollection.SaveAnchor();
+    }
+
+    internal void RestoreViewport()
+    {
+        if (IsVisible && Workspace is { FollowLive: false }) RequestsCollection.RestoreAnchor();
+#if WINDOWS
+        if (IsVisible && Workspace?.Metrics is { } metrics && RequestsCollection.Handler is TrafficViewportHandler viewport)
+            viewport.SamplePresentation(metrics);
+#endif
     }
 
     private void OnRequestRowLoaded(object? sender, EventArgs e)

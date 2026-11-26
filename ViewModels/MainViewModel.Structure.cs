@@ -8,7 +8,6 @@ public partial class MainViewModel
 {
     private UrlScope? _structureScope;
     private CancellationTokenSource? _structureLife;
-    private long _structureRevision;
     [ObservableProperty] private bool showStructure;
     [ObservableProperty] private UrlStructureNode[] structureNodes = [];
     [ObservableProperty] private string structureBreadcrumb = "Hosts";
@@ -20,7 +19,6 @@ public partial class MainViewModel
         if (!ShowStructure) return;
         ShowStructure = false;
         SetStructureScope(null);
-        _structureLife?.Cancel();
     }
 
     [RelayCommand]
@@ -31,7 +29,6 @@ public partial class MainViewModel
         SelectedSource = "All Traffic";
         SelectDomain(null);
         SetStructureScope(null);
-        _ = RefreshStructureAsync();
     }
 
     [RelayCommand]
@@ -51,43 +48,40 @@ public partial class MainViewModel
 
     private void SetStructureScope(UrlScope? scope)
     {
+        _structureLife?.Cancel();
         _structureScope = scope;
-        _structureRevision++;
         CanGoUpStructure = scope.HasValue;
         StructureBreadcrumb = scope is { } selected ? selected.Authority +
             (selected.Path.Length == 0 ? "" : " › " + selected.Path.TrimStart('/').Replace("/", " › ", StringComparison.Ordinal)) +
             (selected.Exact ? " › This endpoint" : "") : "Hosts";
         StructureNodes = [];
         QueueFilter(immediate: true);
+        if (ShowStructure && scope is not { Exact: true }) _ = RefreshStructureAsync(scope);
     }
 
-    private async Task RefreshStructureAsync()
+    private async Task RefreshStructureAsync(UrlScope? scope)
     {
-        _structureLife?.Cancel();
         using var life = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         _structureLife = life;
         var token = life.Token;
         try
         {
-            long listedRevision = -1;
-            long listedUpdate = -1;
+            long listedLevel = -1;
+            long observedVersion = -1;
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
             do
             {
-                var revision = _structureRevision;
-                var update = _lastStructureTreeUpdate;
-                if (revision == listedRevision && update == listedUpdate) continue;
-                var scope = _structureScope;
-                var nodes = await Task.Run(() => UrlStructure.Children(_session.Snapshot(), scope, token), token);
-                if (revision != _structureRevision || token.IsCancellationRequested) continue;
-                if (!nodes.AsSpan().SequenceEqual(StructureNodes)) StructureNodes = nodes;
-                listedRevision = revision;
-                listedUpdate = update;
+                // Skip even the level lookup when no indexed membership changed.
+                var version = _session.StructureVersion;
+                if (version == observedVersion) continue;
+                observedVersion = version;
+                var updated = await Task.Run(() => _session.ReadStructure(scope, listedLevel, token), token);
+                if (token.IsCancellationRequested || updated is not { } level) continue;
+                if (!level.Nodes.AsSpan().SequenceEqual(StructureNodes)) StructureNodes = level.Nodes;
+                listedLevel = level.Version;
             } while (await timer.WaitForNextTickAsync(token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally { if (ReferenceEquals(_structureLife, life)) _structureLife = null; }
     }
-
-    private long _lastStructureTreeUpdate;
 }

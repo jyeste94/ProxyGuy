@@ -4,7 +4,8 @@ namespace ProxyGuy.Services;
 
 internal readonly record struct DomainStatistics(string Authority, int Total, int Active, int Errors, DateTime LastActivity);
 internal sealed record TrafficChanges(long Generation, bool Reset, RequestInfo[] Changed, long[] Removed,
-    DomainStatistics[] Domains, int Retained, int Active, int DomainCount, long Evicted, long Coalesced);
+    DomainStatistics[] Domains, int Retained, int Active, int DomainCount, long Evicted, long Coalesced,
+    long SnapshotVersion, long DomainVersion, bool ResetsDomains);
 
 // Network callbacks own ingress. The single presentation consumer drains bounded change sets;
 // it can resync from authoritative state without blocking capture on a dispatcher or losing requests.
@@ -18,11 +19,16 @@ public sealed class TrafficSession
     private readonly Dictionary<string, HashSet<long>> _authorityIds = new(StringComparer.Ordinal);
     private readonly LinkedList<long> _evictable = [];
     private readonly Dictionary<string, DomainStatistics> _domains = new(StringComparer.Ordinal);
+    private readonly UrlStructureIndex _structure = new();
+    private static readonly string[] IndexedMethods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "TRACE"];
+    private readonly int[] _methodCounts = new int[IndexedMethods.Length];
     private readonly HashSet<long> _changed = [];
     private readonly HashSet<long> _removed = [];
     private readonly HashSet<string> _dirtyDomains = new(StringComparer.Ordinal);
     private long _sequence;
     private long _generation = 1;
+    private long _snapshotVersion;
+    private long _domainVersion;
     private bool _reset = true;
     private bool _recording = true;
     private int _active;
@@ -35,6 +41,7 @@ public sealed class TrafficSession
 
     public TrafficSession(Helpers.BodyStorage bodies) => _bodies = bodies;
     private long _memoryBudget = 128L * 1024 * 1024;
+    private long TotalEstimatedBytes => _estimatedBytes + _structure.EstimatedBytes;
 
     private sealed class Entry(RequestInfo info, LinkedListNode<long>? node, long estimatedBytes)
     {
@@ -124,7 +131,20 @@ public sealed class TrafficSession
                 var updatedBytes = Estimate(info);
                 _estimatedBytes += updatedBytes - entry.EstimatedBytes;
                 entry.EstimatedBytes = updatedBytes;
-                ChangeDomain(info, previous);
+                if (info.Domain == previous.Domain) ChangeDomain(info, previous);
+                else
+                {
+                    ChangeDomain(null, previous);
+                    RemoveAuthorityId(previous);
+                    ChangeDomain(info, null);
+                    AddAuthorityId(info);
+                }
+                if (!string.Equals(previous.Method, info.Method, StringComparison.OrdinalIgnoreCase))
+                {
+                    CountMethod(previous.Method, -1);
+                    CountMethod(info.Method, 1);
+                }
+                _structure.Change(previous, info);
                 if (!info.IsActive && entry.CaptureLifetime is { } source)
                 {
                     entry.CaptureLifetime = null;
@@ -138,9 +158,9 @@ public sealed class TrafficSession
                 _estimatedBytes += estimatedBytes;
                 _entries.Add(info.Sequence, new(info, _evictable.AddLast(info.Sequence), estimatedBytes));
                 ChangeDomain(info, null);
-                if (!_authorityIds.TryGetValue(info.Domain, out var ids))
-                    _authorityIds.Add(info.Domain, ids = []);
-                ids.Add(info.Sequence);
+                AddAuthorityId(info);
+                CountMethod(info.Method, 1);
+                _structure.Change(null, info);
             }
 
             if (!_reset && !_changed.Add(info.Sequence)) _coalesced++;
@@ -169,6 +189,16 @@ public sealed class TrafficSession
         lock (_gate) return _entries.Values.Select(entry => entry.Info).ToArray();
     }
 
+    internal long StructureVersion => _structure.Version;
+
+    internal (long Version, UrlStructureNode[] Nodes)? ReadStructure(
+        UrlScope? scope, long knownVersion, CancellationToken stop = default)
+    {
+        UrlStructureIndex.Level? level;
+        lock (_gate) level = _structure.Read(scope, knownVersion, stop);
+        return level is { } snapshot ? (snapshot.Version, snapshot.Materialize(scope, stop)) : null;
+    }
+
     internal bool TogglePin(long id)
     {
         lock (_gate)
@@ -177,7 +207,7 @@ public sealed class TrafficSession
             if (entry.Node is { } node)
             {
                 // Pins never consume the entire history and remain subject to the memory safety limit.
-                if (_pinned >= Math.Min(1_000, _capacity / 4) || _estimatedBytes >= _memoryBudget) return false;
+                if (_pinned >= Math.Min(1_000, _capacity / 4) || TotalEstimatedBytes >= _memoryBudget) return false;
                 _evictable.Remove(node);
                 entry.Node = null;
                 _pinned++;
@@ -245,14 +275,18 @@ public sealed class TrafficSession
             _entries.Clear();
             _evictable.Clear();
             _domains.Clear();
+            _domainVersion++;
             _authorityIds.Clear();
+            Array.Clear(_methodCounts);
+            _structure.Clear();
             _pinned = _active = 0;
             _evicted = _coalesced = _estimatedBytes = 0;
             MarkReset();
         }
     }
 
-    internal TrafficChanges? TakeChanges(bool reset = false, string? authority = null)
+    internal TrafficChanges? TakeChanges(bool reset = false, string? authority = null, int requiredMethod = -1,
+        long appliedDomainVersion = -1)
     {
         lock (_gate)
         {
@@ -261,20 +295,73 @@ public sealed class TrafficSession
             if (!_reset && _changed.Count == 0 && _removed.Count == 0) return null;
 
             RequestInfo[] requests;
-            if (!_reset) requests = _changed.Select(id => _entries[id].Info).ToArray();
-            else if (authority == null) requests = _entries.Values.Select(entry => entry.Info).ToArray();
-            else requests = _authorityIds.TryGetValue(authority, out var ids)
-                ? ids.Select(id => _entries[id].Info).ToArray() : [];
-            var domains = _reset ? _domains.Values.ToArray() : _dirtyDomains.Select(key =>
+            if (!_reset)
+            {
+                requests = new RequestInfo[_changed.Count];
+                int index = 0;
+                foreach (var id in _changed) requests[index++] = _entries[id].Info;
+            }
+            else if (requiredMethod >= 0 && _methodCounts[requiredMethod] == 0) requests = [];
+            else if (authority == null)
+            {
+                requests = new RequestInfo[_entries.Count];
+                int index = 0;
+                foreach (var entry in _entries.Values) requests[index++] = entry.Info;
+            }
+            else if (_authorityIds.TryGetValue(authority, out var ids))
+            {
+                requests = new RequestInfo[ids.Count];
+                int index = 0;
+                foreach (var id in ids) requests[index++] = _entries[id].Info;
+            }
+            else requests = [];
+            var resetsDomains = _reset && appliedDomainVersion != _domainVersion;
+            var domains = resetsDomains ? _domains.Values.ToArray() : _dirtyDomains.Select(key =>
                 _domains.TryGetValue(key, out var stats) ? stats : new DomainStatistics(key, 0, 0, 0, default)).ToArray();
             var result = new TrafficChanges(_generation, _reset, requests, _removed.ToArray(), domains,
-                _entries.Count, _active, _domains.Count, _evicted, _coalesced);
+                _entries.Count, _active, _domains.Count, _evicted, _coalesced, ++_snapshotVersion, _domainVersion, resetsDomains);
             _reset = false;
             _changed.Clear();
             _removed.Clear();
             _dirtyDomains.Clear();
             return result;
         }
+    }
+
+    // Bounded histogram and no per-row index. If the whole ledger lacks a required method,
+    // a reset has no candidates, but it still drains domain state and preserves later deltas.
+    internal static int MethodSlot(string? method)
+    {
+        var exact = method switch
+        {
+            "GET" => 0, "POST" => 1, "PUT" => 2, "PATCH" => 3, "DELETE" => 4,
+            "HEAD" => 5, "OPTIONS" => 6, "CONNECT" => 7, "TRACE" => 8,
+            _ => -1
+        };
+        if (exact >= 0 || method is null) return exact;
+        for (int i = 0; i < IndexedMethods.Length; i++)
+            if (method.Equals(IndexedMethods[i], StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    private void CountMethod(string method, int delta)
+    {
+        var slot = MethodSlot(method);
+        if (slot >= 0) _methodCounts[slot] += delta;
+    }
+
+    private void AddAuthorityId(RequestInfo info)
+    {
+        if (!_authorityIds.TryGetValue(info.Domain, out var ids))
+            _authorityIds.Add(info.Domain, ids = []);
+        ids.Add(info.Sequence);
+    }
+
+    private void RemoveAuthorityId(RequestInfo info)
+    {
+        var ids = _authorityIds[info.Domain];
+        ids.Remove(info.Sequence);
+        if (ids.Count == 0) _authorityIds.Remove(info.Domain);
     }
 
     private void ChangeDomain(RequestInfo? current, RequestInfo? previous)
@@ -289,9 +376,12 @@ public sealed class TrafficSession
         else
         {
             var activity = current?.CompletedAt ?? current?.ResponseStartedAt ?? current?.Time ?? stats.LastActivity;
-            _domains[key] = new(key, count, stats.Active + activeDelta, stats.Errors + errorDelta,
+            var next = new DomainStatistics(key, count, stats.Active + activeDelta, stats.Errors + errorDelta,
                 activity > stats.LastActivity ? activity : stats.LastActivity);
+            if (next == stats) return;
+            _domains[key] = next;
         }
+        _domainVersion++;
         if (!_reset) _dirtyDomains.Add(key);
     }
 
@@ -299,12 +389,12 @@ public sealed class TrafficSession
     {
         while (_evictable.First is { } first)
         {
-            if (_entries.Count <= _capacity && _estimatedBytes <= _memoryBudget &&
+            if (_entries.Count <= _capacity && TotalEstimatedBytes <= _memoryBudget &&
                 (!_maxAge.HasValue || _entries[first.Value].Info.Time >= utcNow - _maxAge.Value)) break;
             RemoveCore(first.Value);
             _evicted++;
         }
-        while (_entries.Count > _capacity || _estimatedBytes > _memoryBudget)
+        while (_entries.Count > _capacity || TotalEstimatedBytes > _memoryBudget)
         {
             RemoveCore(_entries.First().Key);
             _evicted++;
@@ -319,9 +409,9 @@ public sealed class TrafficSession
         else _pinned--;
         _estimatedBytes -= entry.EstimatedBytes;
         ChangeDomain(null, entry.Info);
-        var ids = _authorityIds[entry.Info.Domain];
-        ids.Remove(id);
-        if (ids.Count == 0) _authorityIds.Remove(entry.Info.Domain);
+        RemoveAuthorityId(entry.Info);
+        CountMethod(entry.Info.Method, -1);
+        _structure.Change(entry.Info, null);
         if (!_reset)
         {
             _changed.Remove(id);

@@ -1,6 +1,7 @@
 using CommunityToolkit.Maui.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.Storage;
 using ProxyGuy.Helpers;
 using ProxyGuy.Models;
@@ -9,6 +10,9 @@ namespace ProxyGuy.ViewModels;
 
 public partial class MainViewModel
 {
+    private const int DiskFullHResult = unchecked((int)0x80070070);
+    private const int HandleDiskFullHResult = unchecked((int)0x80070027);
+
     private CancellationTokenSource? _exportCancellation;
 
     [ObservableProperty] private bool exportRedacted = true;
@@ -24,7 +28,7 @@ public partial class MainViewModel
 
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveSelectedHarAsync() =>
-        SaveHarAsync("Selected", () => SnapshotRows(SelectedRequests.OfType<RequestItem>()));
+        SaveHarAsync("Selected", () => SnapshotRows(SelectedIds));
 
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveDomainHarAsync(DomainEntry? domain) =>
@@ -33,7 +37,7 @@ public partial class MainViewModel
 
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveFilteredHarAsync() =>
-        SaveHarAsync("Filtered", () => SnapshotRows(VisibleRequests));
+        SaveHarAsync("Filtered", () => VisibleRequests.Snapshot());
 
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveSessionHarAsync() => SaveHarAsync("Session", _session.Snapshot);
@@ -106,17 +110,27 @@ public partial class MainViewModel
         }
         var redact = ExportRedacted;
         var fileName = scope == "Request" ? $"{RequestFileStem(requests[0])}.har" : $"ProxyGuy_{scope}_{DateTime.Now:yyyyMMdd_HHmmss}.har";
+        Notice = $"Preparing HAR for {requests.Length:N0} requests…";
+        var preparing = true;
         await SaveStagedExportAsync(fileName, (stream, token) =>
         {
             SortForExport(requests);
-            return HarHelper.WriteAsync(stream, requests, redact, token);
-        }, cancellationToken);
+            return HarHelper.WriteAsync(stream, requests, redact, written => MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (preparing && _exportCancellation?.Token == cancellationToken && !cancellationToken.IsCancellationRequested)
+                    Notice = $"Preparing HAR: {written:N0} of {requests.Length:N0} requests…";
+            }), token);
+        }, cancellationToken, beforePicker: () =>
+        {
+            preparing = false;
+            Notice = "Choose where to save the HAR file.";
+        });
         Notice = $"Exported {requests.Length:N0} requests to {(redact ? "redacted HAR" : "HAR")}.";
     });
 
-    private RequestInfo[] SnapshotRows(IEnumerable<RequestItem> rows)
+    private RequestInfo[] SnapshotRows(IEnumerable<long> selection)
     {
-        var ids = rows.Select(row => row.Id).ToHashSet();
+        var ids = selection.ToHashSet();
         return ids.Count == 0 ? [] : _session.Snapshot().Where(info => ids.Contains(info.Sequence)).ToArray();
     }
 
@@ -149,6 +163,10 @@ public partial class MainViewModel
             Notice = ex switch
             {
                 FileNotFoundException or DirectoryNotFoundException => "A file needed for this export is no longer available.",
+                IOException { HResult: DiskFullHResult or HandleDiskFullHResult }
+                    => "Couldn't save the export: the disk is full.",
+                UnauthorizedAccessException => "Couldn't write the export: access was denied.",
+                IOException => "Couldn't write the export. Check the destination and available disk space.",
                 InvalidOperationException => ex.Message,
                 _ => "Couldn't save the export. See diagnostics."
             };
@@ -161,13 +179,15 @@ public partial class MainViewModel
     }
 
     private static async Task SaveStagedExportAsync(string fileName, Func<Stream, CancellationToken, Task> write,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action? beforePicker = null)
     {
         var path = Path.Combine(Services.AppProfile.CacheDirectory, $"ProxyGuy-export-{Guid.NewGuid():N}.tmp");
         await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
             bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
         await Task.Run(() => write(stream, cancellationToken), cancellationToken);
         stream.Position = 0;
+        cancellationToken.ThrowIfCancellationRequested();
+        beforePicker?.Invoke();
         await SaveStreamAsync(fileName, stream, cancellationToken);
     }
 

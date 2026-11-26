@@ -20,6 +20,7 @@
     <Compile Include="../../Helpers/JsonTree.cs;../../Helpers/PublicSuffixRules.cs;../../Helpers/CodeDocument.cs;../../Helpers/CodeSyntax.cs" Link="Helpers/%(Filename)%(Extension)" />
     <None Include="../../Resources/Raw/public_suffix_list.dat" Link="public_suffix_list.dat" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../Services/TrafficFilter.cs;../../Services/TrafficOrder.cs;../../Services/TrafficSession.cs;../../Services/SslManager.cs;../../Services/TlsOriginTrust.cs;../../Services/UrlStructure.cs;../../Services/RuleManager.cs;../../Services/PhpIniLease.cs" Link="Services/%(Filename)%(Extension)" />
+    <Compile Include="../../Services/RequestRows.cs;../../Services/UrlStructureIndex.cs;../../Models/RequestItem.cs" Link="Projection/%(Filename)%(Extension)" />
     <Compile Include="../../Platforms/Windows/WindowsProxyLease.cs" Link="WindowsProxyLease.cs" />
   </ItemGroup>
 </Project>

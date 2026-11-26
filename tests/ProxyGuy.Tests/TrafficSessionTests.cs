@@ -115,6 +115,60 @@ public sealed class TrafficSessionTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task RequiredMethodShortcutPreservesDeltasAndOrSemantics()
+    {
+        await using var storage = NewStorage();
+        var session = new TrafficSession(storage);
+        session.Configure(2, null, 16L * 1024 * 1024);
+        var get = Make(1, session.Generation);
+        var post = Make(2, session.Generation) with { Method = "pOsT", StatusCode = 201 };
+        session.Publish(get);
+        var exact = Filter("method:=POST status:2xx");
+        var empty = session.TakeChanges(true, requiredMethod: exact.RequiredMethod)!;
+        Assert.Empty(empty.Changed);
+        Assert.Equal(1, Assert.Single(empty.Domains).Total);
+        session.Publish(post);
+        var delta = session.TakeChanges(requiredMethod: exact.RequiredMethod)!;
+        Assert.True(delta.SnapshotVersion > empty.SnapshotVersion);
+        Assert.Equal(2, Assert.Single(delta.Changed, r => exact.Matches(r, DateTime.UtcNow)).Sequence);
+        session.Publish(Make(3, session.Generation));
+        session.Publish(Make(4, session.Generation));
+        Assert.Empty(session.TakeChanges(true, requiredMethod: exact.RequiredMethod)!.Changed);
+        foreach (var text in new[] { "method:POST OR method:GET", "!method:POST", "method:^G", "method:~G.T", "method:G*T" })
+        {
+            var filter = Filter(text);
+            var candidates = session.TakeChanges(true, requiredMethod: filter.RequiredMethod)!.Changed;
+            Assert.Equal(new long[] { 3, 4 }, candidates.Where(r => filter.Matches(r, DateTime.UtcNow))
+                .Select(r => r.Sequence).Order().ToArray());
+        }
+        session.Clear();
+        Assert.Empty(session.TakeChanges(true, requiredMethod: exact.RequiredMethod)!.Changed);
+    }
+
+    [Fact]
+    public async Task FilterResetsDoNotRedrawAnUnchangedSidebarAndCanRecoverDiscardedDeltas()
+    {
+        await using var storage = NewStorage();
+        var session = new TrafficSession(storage);
+        session.Publish(Make(1, session.Generation));
+        var initial = session.TakeChanges()!;
+        Assert.True(initial.ResetsDomains);
+        var filter = session.TakeChanges(true, appliedDomainVersion: initial.DomainVersion)!;
+        Assert.False(filter.ResetsDomains);
+        Assert.Empty(filter.Domains);
+        session.Publish(Make(2, session.Generation, "second"));
+        session.TakeChanges(); // The UI discarded this snapshot because a newer filter superseded it.
+        var recovery = session.TakeChanges(true, appliedDomainVersion: initial.DomainVersion)!;
+        Assert.True(recovery.ResetsDomains);
+        Assert.Equal(new[] { "api.example.test:8080", "second.example.test:8080" },
+            recovery.Domains.Select(stats => stats.Authority).Order().ToArray());
+        session.Clear();
+        var cleared = session.TakeChanges(appliedDomainVersion: recovery.DomainVersion)!;
+        Assert.True(cleared.ResetsDomains);
+        Assert.Empty(cleared.Domains);
+    }
+
+    [Fact]
     public async Task BodySearchCombinesFieldsAndDoesNotTreatMissingBytesAsANegativeMatch()
     {
         await using var storage = NewStorage();
