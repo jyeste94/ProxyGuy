@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
@@ -9,11 +10,25 @@ namespace ProxyGuy.Helpers;
 
 public static class HarHelper
 {
-    public static async Task WriteAsync(Stream destination, IEnumerable<RequestInfo> requests,
-        bool redact, CancellationToken cancellationToken = default)
+    private const int BatchBytes = 32 * 1024;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    public static Task WriteAsync(Stream destination, IEnumerable<RequestInfo> requests,
+        bool redact, CancellationToken cancellationToken = default) =>
+        WriteAsync(destination, requests, redact, progress: null, cancellationToken);
+
+    internal static async Task WriteAsync(Stream destination, IEnumerable<RequestInfo> requests,
+        bool redact, Action<int>? progress, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var writer = new Utf8JsonWriter(destination);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite)
+            throw new ArgumentException("The HAR destination must be writable.", nameof(destination));
+
+        // An independent buffer gives us control of asynchronous writes. In particular, disposing
+        // the JSON writer must not retry an output write after cancellation or a disk failure.
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer);
         writer.WriteStartObject();
         writer.WriteStartObject("log");
         writer.WriteString("version", "1.2");
@@ -22,21 +37,37 @@ public static class HarHelper
         writer.WriteString("version", "1.0");
         writer.WriteEndObject();
         writer.WriteStartArray("entries");
+        var written = 0;
+        var nextProgress = progress != null ? Environment.TickCount64 + 250 : long.MaxValue;
         foreach (var info in requests)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var entry = await CreateEntryAsync(info, redact, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             JsonSerializer.Serialize(writer, entry, HarJsonContext.Default.HarEntry);
-            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+            written++;
+            if (buffer.WrittenCount + writer.BytesPending < BatchBytes)
+                continue;
+
+            writer.Flush();
+            await destination.WriteAsync(buffer.WrittenMemory, cancellationToken).ConfigureAwait(false);
+            buffer.ResetWrittenCount();
+            if (progress != null && Environment.TickCount64 >= nextProgress)
+            {
+                progress(written);
+                nextProgress = Environment.TickCount64 + 250;
+            }
         }
         writer.WriteEndArray();
         writer.WriteEndObject();
         writer.WriteEndObject();
-        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        writer.Flush();
+        await destination.WriteAsync(buffer.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<HarEntry> CreateEntryAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
+    private static async ValueTask<HarEntry> CreateEntryAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
     {
         var duration = info.Duration?.TotalMilliseconds;
         var wait = info.Ttfb?.TotalMilliseconds ?? duration ?? 0;
@@ -51,7 +82,7 @@ public static class HarHelper
         };
     }
 
-    private static async Task<HarRequest> CreateRequestAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
+    private static async ValueTask<HarRequest> CreateRequestAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
     {
         var payload = info.RequestPayload;
         var request = new HarRequest
@@ -71,8 +102,7 @@ public static class HarHelper
             {
                 request.Headers.Add(new HarHeader { Name = header.Key, Value = header.Value });
                 if (header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
-                    foreach (var cookie in header.Value.Split(';'))
-                        AddCookie(request.Cookies, cookie.AsSpan());
+                    AddCookies(request.Cookies, header.Value.AsSpan());
             }
         }
 
@@ -84,7 +114,7 @@ public static class HarHelper
         return request;
     }
 
-    private static async Task<HarResponse> CreateResponseAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
+    private static async ValueTask<HarResponse> CreateResponseAsync(RequestInfo info, bool redact, CancellationToken cancellationToken)
     {
         var payload = info.ResponsePayload;
         var response = new HarResponse
@@ -124,6 +154,17 @@ public static class HarHelper
         return uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
     }
 
+    private static void AddCookies(List<HarCookie> cookies, ReadOnlySpan<char> value)
+    {
+        int separator;
+        while ((separator = value.IndexOf(';')) >= 0)
+        {
+            AddCookie(cookies, value[..separator]);
+            value = value[(separator + 1)..];
+        }
+        AddCookie(cookies, value);
+    }
+
     private static void AddSetCookie(List<HarCookie> cookies, ReadOnlySpan<char> value)
     {
         var separator = value.IndexOf(';');
@@ -140,7 +181,7 @@ public static class HarHelper
             cookies.Add(new HarCookie { Name = name.ToString(), Value = value[(separator + 1)..].Trim().ToString() });
     }
 
-    private static async Task<(string? Text, string? Base64, string? Comment)> ReadBodyAsync(
+    private static async ValueTask<(string? Text, string? Base64, string? Comment)> ReadBodyAsync(
         CapturedBody body, bool redact, CancellationToken cancellationToken)
     {
         if (!body.HasBody)
@@ -152,6 +193,11 @@ public static class HarHelper
         if (body.StoredBytes is not { } stored || (body.DeclaredBytes ?? body.ObservedBytes ?? stored) != stored)
             return (null, null, "The complete body was not captured.");
 
+        if (body.InlineBytes is { } inline)
+            return DescribeBody(body, inline, stored);
+        if (body.State == BodyState.Empty)
+            return DescribeBody(body, [], stored);
+
         const string noBytes = "Body is no longer retained.";
         try
         {
@@ -160,30 +206,75 @@ public static class HarHelper
                 return (null, null, noBytes);
             if (stream.Length != stored)
                 return (null, null, "The complete body is no longer retained.");
-            var bytes = GC.AllocateUninitializedArray<byte>(stored);
-            await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-            if (stored <= (body.DecodedLimit ?? BodyCaptureOptions.DefaultMaxDecodedBytes) && BodyStorage.IsIdentity(body.ContentEncoding) &&
-                !string.IsNullOrWhiteSpace(body.ContentType) && BodyStorage.IsText(body) &&
-                TryRoundTripText(bytes, body.ContentType) is { } text)
-                return (text, null, null);
-            return (null, Convert.ToBase64String(bytes), BodyStorage.IsIdentity(body.ContentEncoding) ? null :
-                "Base64 contains the original content-encoded payload bytes.");
+            var bytes = ArrayPool<byte>.Shared.Rent(stored);
+            try
+            {
+                await stream.ReadExactlyAsync(bytes.AsMemory(0, stored), cancellationToken).ConfigureAwait(false);
+                return DescribeBody(body, bytes.AsSpan(0, stored), stored);
+            }
+            finally
+            {
+                bytes.AsSpan(0, stored).Clear();
+                ArrayPool<byte>.Shared.Return(bytes);
+            }
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             // Snapshot metadata can outlive files evicted from the live session.
             return (null, null, noBytes);
         }
+        catch (EndOfStreamException)
+        {
+            return (null, null, "The complete body is no longer retained.");
+        }
     }
 
-    private static string? TryRoundTripText(byte[] bytes, string contentType)
+    private static (string? Text, string? Base64, string? Comment) DescribeBody(
+        CapturedBody body, ReadOnlySpan<byte> bytes, int stored)
+    {
+        if (bytes.Length != stored)
+            return (null, null, "The complete body is no longer retained.");
+
+        var identity = BodyStorage.IsIdentity(body.ContentEncoding);
+        if (stored <= (body.DecodedLimit ?? BodyCaptureOptions.DefaultMaxDecodedBytes) && identity &&
+            !string.IsNullOrWhiteSpace(body.ContentType) && BodyStorage.IsText(body) &&
+            TryRoundTripText(bytes, body.ContentType) is { } text)
+            return (text, null, null);
+        return (null, Convert.ToBase64String(bytes), identity ? null :
+            "Base64 contains the original content-encoded payload bytes.");
+    }
+
+    private static string? TryRoundTripText(ReadOnlySpan<byte> bytes, string contentType)
     {
         try
         {
             var charset = MediaTypeHeaderValue.TryParse(contentType, out var media) ? media.CharSet?.Trim('"') : null;
-            var encoding = Encoding.GetEncoding(charset ?? "utf-8", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+            var encoding = charset == null || charset.Equals("utf-8", StringComparison.OrdinalIgnoreCase)
+                ? StrictUtf8
+                : Encoding.GetEncoding(charset, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
             var text = encoding.GetString(bytes);
-            return !text.Contains('\0') && bytes.AsSpan().SequenceEqual(encoding.GetBytes(text)) ? text : null;
+            if (text.Contains('\0'))
+                return null;
+            // A successful strict UTF-8 decode already guarantees a byte-for-byte round trip.
+            if (encoding.CodePage == 65001)
+                return text;
+
+            byte[]? rented = null;
+            Span<byte> roundTrip = bytes.Length <= 512
+                ? stackalloc byte[bytes.Length]
+                : (rented = ArrayPool<byte>.Shared.Rent(bytes.Length)).AsSpan(0, bytes.Length);
+            try
+            {
+                return encoding.GetBytes(text, roundTrip) == bytes.Length && bytes.SequenceEqual(roundTrip) ? text : null;
+            }
+            finally
+            {
+                if (rented != null)
+                {
+                    roundTrip.Clear();
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return null; }
     }

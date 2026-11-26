@@ -48,7 +48,7 @@ public sealed class HarExportTests
         var info = Request(url) with
         {
             RequestHeaders = [new("Cookie", "session=a==; theme=light"), new("X-Custom", "one"), new("X-Custom", "two")],
-            ResponseHeaders = [new("Set-Cookie", "auth=b==; HttpOnly"), new("Location", "/next?k=full")],
+            ResponseHeaders = [new("Set-Cookie", "auth=b==; HttpOnly"), new("Set-Cookie", "other=c; Secure"), new("Location", "/next?k=full")],
             RequestPayload = Body(Encoding.UTF8.GetBytes("é"), "text/plain; charset=utf-8"),
             ResponsePayload = Body(binary, "application/octet-stream")
         };
@@ -80,6 +80,9 @@ public sealed class HarExportTests
         Assert.Equal("Found", response.GetProperty("statusText").GetString());
         Assert.Equal("/next?k=full", response.GetProperty("redirectURL").GetString());
         Assert.Equal("b==", response.GetProperty("cookies")[0].GetProperty("value").GetString());
+        Assert.Equal("other", response.GetProperty("cookies")[1].GetProperty("name").GetString());
+        Assert.Equal("auth=b==; HttpOnly", response.GetProperty("headers")[0].GetProperty("value").GetString());
+        Assert.Equal("other=c; Secure", response.GetProperty("headers")[1].GetProperty("value").GetString());
         var content = response.GetProperty("content");
         Assert.Equal(3, content.GetProperty("size").GetInt64());
         Assert.Equal("base64", content.GetProperty("encoding").GetString());
@@ -113,7 +116,7 @@ public sealed class HarExportTests
     }
 
     [Fact]
-    public async Task WritesEachEntryToTheDestinationBeforeReadingTheNextAndHonorsCancellation()
+    public async Task WritesBatchesBeforeConsumingTheWholeSnapshotAndHonorsCancellation()
     {
         using var stream = new MemoryStream();
         using var cancellation = new CancellationTokenSource();
@@ -122,11 +125,16 @@ public sealed class HarExportTests
 
         IEnumerable<RequestInfo> Requests()
         {
-            yield return Request("https://example.test/first");
-            Assert.True(stream.Length > 0);
-            cancellation.Cancel();
-            yield return Request("https://example.test/second");
-            throw new InvalidOperationException("The cancelled export must not enumerate additional requests.");
+            var request = Request("https://example.test/entry");
+            for (var i = 0; i < 1000; i++)
+            {
+                yield return request;
+                if (stream.Length == 0) continue;
+                cancellation.Cancel();
+                yield return request;
+                throw new InvalidOperationException("The cancelled export must not enumerate additional requests.");
+            }
+            throw new InvalidOperationException("The exporter buffered the entire snapshot without a destination write.");
         }
     }
 
