@@ -6,7 +6,7 @@ public sealed class UiPreferences
     public bool IsDenseRows { get; set; }
     public bool SidebarCollapsed { get; set; }
     public double SidebarWidth { get; set; } = 244;
-    public double InspectorRatio { get; set; } = .42;
+    public double InspectorRatio { get; set; } = .48;
     public string InspectorLayout { get; set; } = "Bottom";
     public string InspectorMode { get; set; } = "Single";
     public double InspectorSecondaryRatio { get; set; } = .5;

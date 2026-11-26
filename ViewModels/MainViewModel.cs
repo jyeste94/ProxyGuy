@@ -485,7 +485,7 @@ public partial class MainViewModel : ObservableObject
         var next = new FilterRequest(_structureScope?.Authority ?? SelectedDomainKey, SelectedSource ?? "All Traffic", MethodFilter ?? "All",
             StatusFilter ?? "All", UrlFilter ?? "", UseRegexFilter, ContentTypeFilter ?? "", SelectedTimeRange ?? "All",
             MinResponseKb ?? "", MaxResponseKb ?? "", _order,
-            Environment.TickCount64 + (immediate ? 0 : 150), new CancellationTokenSource(),
+            Environment.TickCount64 + (immediate ? 0 : 90), new CancellationTokenSource(),
             _excludedAuthorities.Count == 0 ? null : new HashSet<string>(_excludedAuthorities, StringComparer.Ordinal),
             _metrics != null ? Stopwatch.GetTimestamp() : 0, domainSelection, _structureScope);
         Interlocked.Exchange(ref _requestedFilter, next)?.Cancel();

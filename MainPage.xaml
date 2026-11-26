@@ -27,8 +27,6 @@
                     <Picker ItemsSource="{Binding InspectorLayouts}" SelectedItem="{Binding InspectorLayout}" WidthRequest="106" />
                     <Label Text="Messages" Style="{StaticResource DesktopCaption}" />
                     <Picker ItemsSource="{Binding InspectorModes}" SelectedItem="{Binding InspectorMode}" WidthRequest="120" />
-                    <CheckBox IsChecked="{Binding ExportRedacted}" SemanticProperties.Description="Redact HAR exports" />
-                    <Label Text="Redact HAR (keeps paths)" Style="{StaticResource DesktopText}" />
                 </HorizontalStackLayout>
             </ScrollView>
             <ScrollView Grid.Row="1" Orientation="Horizontal">
@@ -42,6 +40,8 @@
                     <Label Text="Disk (MiB)" Style="{StaticResource DesktopCaption}" />
                     <Entry WidthRequest="68" Keyboard="Numeric" Text="{Binding BodyQuotaMb}" />
                     <Button Text="Apply retention" Style="{StaticResource DesktopButton}" Command="{Binding ApplyRetentionCommand}" />
+                    <CheckBox IsChecked="{Binding ExportRedacted}" SemanticProperties.Description="Redact HAR exports; paths are kept" />
+                    <Label Text="Redact HAR" Style="{StaticResource DesktopText}" />
                 </HorizontalStackLayout>
             </ScrollView>
             <ScrollView Grid.Row="2" Orientation="Horizontal">
