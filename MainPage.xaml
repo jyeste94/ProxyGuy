@@ -5,17 +5,19 @@
              x:Class="ProxyGuy.MainPage" Title="ProxyGuy" Shell.NavBarIsVisible="False">
     <Grid RowDefinitions="44,Auto,Auto,*,28" BackgroundColor="{AppThemeBinding Light={StaticResource WindowLight}, Dark={StaticResource WindowDark}}">
         <controls:HeaderBar />
-        <Grid Grid.Row="1" IsVisible="{Binding ShowWorkspaceSettings}" Padding="12,8" RowDefinitions="Auto,Auto" RowSpacing="4"
+        <Grid Grid.Row="1" IsVisible="{Binding ShowWorkspaceSettings}" Padding="12,8" RowDefinitions="Auto,Auto,Auto" RowSpacing="4"
               BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceLight}, Dark={StaticResource SurfaceDark}}">
             <ScrollView Orientation="Horizontal">
                 <HorizontalStackLayout Spacing="8">
                     <Label Text="Endpoint" Style="{StaticResource DesktopCaption}" />
                     <Label Text="127.0.0.1" Style="{StaticResource DesktopText}" />
-                    <Entry WidthRequest="80" Keyboard="Numeric" Text="{Binding PortText}" IsEnabled="{Binding CanEditProxy}"
+                    <Entry WidthRequest="80" Keyboard="Numeric" Text="{Binding PortText}" IsEnabled="{Binding CanEditProxy}" AutomationId="WorkspaceProxyPort"
                            SemanticProperties.Description="Loopback listening port" />
                     <CheckBox IsChecked="{Binding TakeOverSystemProxy}" IsEnabled="{Binding CanEditProxy}" IsVisible="{Binding SupportsSystemProxy}"
                               SemanticProperties.Description="Use ProxyGuy as the Windows system proxy" />
                     <Label Text="System proxy on start" IsVisible="{Binding SupportsSystemProxy}" Style="{StaticResource DesktopText}" />
+                    <Button Text="Restore previous proxy" IsVisible="{Binding SupportsSystemProxy}" IsEnabled="{Binding CanEditProxy}"
+                            Style="{StaticResource DesktopButton}" Command="{Binding RestorePreviousProxyCommand}" />
                     <Label Text="Theme" Style="{StaticResource DesktopCaption}" />
                     <Button Text="System" AutomationId="WorkspaceThemeSystem" Style="{StaticResource DesktopButton}" Clicked="OnThemeClicked" />
                     <Button Text="Light" AutomationId="WorkspaceThemeLight" Style="{StaticResource DesktopButton}" Clicked="OnThemeClicked" />
@@ -42,6 +44,20 @@
                     <Button Text="Apply retention" Style="{StaticResource DesktopButton}" Command="{Binding ApplyRetentionCommand}" />
                 </HorizontalStackLayout>
             </ScrollView>
+            <ScrollView Grid.Row="2" Orientation="Horizontal">
+                <HorizontalStackLayout Spacing="8">
+                    <Label Text="Body capture" Style="{StaticResource DesktopText}" FontAttributes="Bold" />
+                    <Picker ItemsSource="{Binding CaptureModes}" SelectedItem="{Binding CaptureMode}" WidthRequest="155" />
+                    <Label Text="Wire MiB" Style="{StaticResource DesktopCaption}" />
+                    <Entry Text="{Binding MaxWireMb}" WidthRequest="58" Keyboard="Numeric" SemanticProperties.Description="Maximum captured encoded bytes per body in MiB" />
+                    <Label Text="Decoded MiB" Style="{StaticResource DesktopCaption}" />
+                    <Entry Text="{Binding MaxDecodedMb}" WidthRequest="58" Keyboard="Numeric" SemanticProperties.Description="Maximum decoded preview bytes per body in MiB" />
+                    <Label Text="Inline MiB" Style="{StaticResource DesktopCaption}" />
+                    <Entry Text="{Binding CaptureMemoryMb}" WidthRequest="58" Keyboard="Numeric" SemanticProperties.Description="Total in-memory body cache in MiB" />
+                    <Entry Text="{Binding ExcludedMediaTypes}" WidthRequest="160" Placeholder="Excluded MIME types" />
+                    <Button Text="Apply capture" Command="{Binding ApplyBodyCaptureCommand}" Style="{StaticResource DesktopButton}" />
+                </HorizontalStackLayout>
+            </ScrollView>
         </Grid>
         <Grid Grid.Row="2" IsVisible="{Binding ShowWorkspaceTools}" RowDefinitions="Auto,Auto,Auto" Padding="8,4" RowSpacing="4"
               BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceLight}, Dark={StaticResource SurfaceDark}}">
@@ -50,6 +66,7 @@
                     <Button Text="Root certificate" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToCertificatesCommand}" />
                     <Button Text="PHP integration" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToPhpIntegrationCommand}" />
                     <Button Text="Row density" Style="{StaticResource DesktopButton}" Command="{Binding ToggleRowDensityCommand}" />
+                    <Button Text="Test local proxy" Command="{Binding RunLocalProxyTestCommand}" Style="{StaticResource DesktopButton}" />
                     <Button Text="Compare selected" Style="{StaticResource DesktopButton}" Command="{Binding CompareSelectedCommand}" />
                     <Label Text="Latency only" Style="{StaticResource DesktopCaption}" Margin="8,0,0,0" />
                     <Picker ItemsSource="{Binding ThrottleManager.Profiles}" SelectedItem="{Binding ThrottleManager.CurrentProfile}" WidthRequest="150" />
@@ -102,7 +119,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="InspectorLeft" Width="*" /><ColumnDefinition x:Name="InspectorColumnGap" Width="0" /><ColumnDefinition x:Name="InspectorRight" Width="0" />
                     </Grid.ColumnDefinitions>
-                    <controls:DetailsPanel BindingContext="{Binding Inspector}" />
+                    <controls:DetailsPanel x:Name="PrimaryInspectorControl" BindingContext="{Binding Inspector}" />
                     <BoxView x:Name="InspectorRowDivider" Grid.Row="1" IsVisible="False" Style="{StaticResource DesktopDivider}" ToolTipProperties.Text="Resize message panes">
                         <BoxView.GestureRecognizers><PanGestureRecognizer PanUpdated="OnMessagePan" /></BoxView.GestureRecognizers>
                     </BoxView>

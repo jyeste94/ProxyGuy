@@ -15,6 +15,7 @@ public partial class MainViewModel : ObservableObject
     private readonly TrafficSession _session;
     private readonly BodyStorage _bodies;
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly WorkspaceMetrics? _metrics = WorkspaceMetrics.TryCreate();
     private Dictionary<long, RequestItem> _rows = [];
     private readonly Dictionary<string, DomainEntry> _domains = new(StringComparer.Ordinal);
     private static UiPreferences Workspace => UiPreferences.Current;
@@ -42,7 +43,8 @@ public partial class MainViewModel : ObservableObject
     public int[] RetentionOptions { get; } = [10_000, 50_000, 100_000];
     public string[] InspectorLayouts { get; } = ["Bottom", "Right", "Expanded", "Hidden"];
     public string[] InspectorModes { get; } = ["Single", "Side by side", "Stacked"];
-    public bool SupportsSystemProxy => OperatingSystem.IsWindows();
+    public bool SupportsSystemProxy => OperatingSystem.IsWindows() && !AppProfile.IsIsolated;
+    internal Func<int>? RealizedRows { get; set; }
     public event Action? FocusSidebarFilterRequested;
     public event Action? FocusTrafficFilterRequested;
     public event Action<bool>? JumpRequested;
@@ -76,6 +78,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string portText = "9090";
     [ObservableProperty] private bool isBusy = true;
     [ObservableProperty] private bool canEditProxy;
+    [ObservableProperty] private bool domainsByRecentActivity;
     [ObservableProperty] private bool isSidebarCollapsed;
     [ObservableProperty] private bool isDenseRows;
     [ObservableProperty] private bool followLive;
@@ -98,6 +101,8 @@ public partial class MainViewModel : ObservableObject
         _session = session;
         _bodies = bodies;
         SecondaryInspector.ChooseDirectionCommand.Execute("Response");
+        if (_metrics is not null)
+            Inspector.PreviewMeasured = SecondaryInspector.PreviewMeasured = MeasureInspector;
     }
 
     public async Task InitializeAsync()
@@ -107,7 +112,7 @@ public partial class MainViewModel : ObservableObject
         _proxyService.RecoverSystemProxy();
         Notice = _proxyService.Warning;
         Notice = await PersistenceService.LoadAsync() ?? Notice;
-        PhpIntegrationManager.Instance.RecoverIntegration();
+        if (!AppProfile.IsIsolated) PhpIntegrationManager.Instance.RecoverIntegration();
         if (_shutdown.IsCancellationRequested) return;
         LoadWorkspace();
         IsBusy = false;
@@ -135,6 +140,7 @@ public partial class MainViewModel : ObservableObject
         await PersistenceService.SaveAsync();
         if (_projection != null) await _projection;
         if (_sessionFileWork != null) await _sessionFileWork;
+        if (_metrics is not null) await _metrics.DisposeAsync();
         await _bodies.DisposeAsync();
     }
 
@@ -186,11 +192,16 @@ public partial class MainViewModel : ObservableObject
     private void UpdateListeningStatus() => ListeningStatusText = !IsListening ? "Stopped" :
         $"{(IsRecording ? "Recording" : "Recording paused")} · 127.0.0.1:{_proxyService.Port} · {(IsSystemProxyEnabled ? "System proxy" : "Manual proxy")}";
 
+    [ObservableProperty] private bool confirmingClear;
+
+    [RelayCommand] private void Clear() => ConfirmingClear = !ConfirmingClear;
+    [RelayCommand] private void CancelClear() => ConfirmingClear = false;
+
     [RelayCommand]
-    private async Task Clear()
+    private async Task ConfirmClear()
     {
-        var page = Shell.Current?.CurrentPage;
-        if (page != null && !await page.DisplayAlert("Clear session?", "Remove all retained requests and bodies, including pins.", "Clear", "Cancel")) return;
+        if (!ConfirmingClear) return;
+        ConfirmingClear = false;
         CancelExport();
         CancelOpenSession();
         if (_sessionFileWork != null) await _sessionFileWork;
@@ -402,7 +413,7 @@ public partial class MainViewModel : ObservableObject
         SelectedDomainKey = value?.Name;
         SelectedDomain = value;
         _updatingSelection = false;
-        QueueFilter(immediate: true);
+        QueueFilter(immediate: true, domainSelection: true);
     }
 
     partial void OnFilterTextChanged(string value) => UpdateDomainVisibility();
@@ -426,12 +437,18 @@ public partial class MainViewModel : ObservableObject
         UpdateStatus();
     }
 
-    partial void OnCurrentRequestChanged(RequestItem? value) => UpdateInspectors(GetCurrentSnapshot());
+    partial void OnCurrentRequestChanged(RequestItem? value)
+    {
+        var started = _metrics is not null && value is not null ? Stopwatch.GetTimestamp() : 0;
+        UpdateInspectors(GetCurrentSnapshot());
+        if (started != 0) _metrics!.Elapsed(WorkspaceMeasure.RequestSelection, started);
+    }
 
     partial void OnInspectorLayoutChanged(string value) => UpdateInspectors(GetCurrentSnapshot());
 
     partial void OnInspectorModeChanged(string value)
     {
+        if (FocusedMessage is not null) FocusedMessage = null;
         if (value != "Single") Inspector.ChooseDirectionCommand.Execute("Request");
         UpdateInspectors(GetCurrentSnapshot());
     }
@@ -442,27 +459,35 @@ public partial class MainViewModel : ObservableObject
     private void UpdateInspectors(RequestInfo? info)
     {
         if (InspectorLayout == "Hidden") info = null;
+        if (FocusedMessage is { } direction)
+        {
+            if (InspectorMode == "Single") Inspector.ChooseDirectionCommand.Execute(direction);
+            Inspector.Select(InspectorMode == "Single" || direction == "Request" ? info : null);
+            SecondaryInspector.Select(InspectorMode != "Single" && direction == "Response" ? info : null);
+            return;
+        }
         Inspector.Select(info);
         SecondaryInspector.Select(InspectorMode != "Single" ? info : null);
     }
 
     private sealed record FilterRequest(string? Domain, string Source, string Method, string Status, string Query, bool Regex,
         string ContentType, string TimeRange, string Min, string Max, TrafficOrder Order, long Due, CancellationTokenSource Cancellation,
-        IReadOnlySet<string>? Excluded)
+        IReadOnlySet<string>? Excluded, long Started, bool DomainSelection, UrlScope? Structure)
     {
         public CancellationToken Token { get; } = Cancellation.Token;
         public void Cancel() { Cancellation.Cancel(); Cancellation.Dispose(); }
-        public TrafficFilter Compile() => new(Domain, Source, Method, Status, Query, Regex, ContentType, TimeRange, Min, Max, Excluded);
+        public TrafficFilter Compile() => new(Domain, Source, Method, Status, Query, Regex, ContentType, TimeRange, Min, Max, Excluded, Structure);
     }
 
-    private void QueueFilter(bool immediate = false)
+    private void QueueFilter(bool immediate = false, bool domainSelection = false)
     {
         if (_shutdown.IsCancellationRequested) return;
-        var next = new FilterRequest(SelectedDomainKey, SelectedSource ?? "All Traffic", MethodFilter ?? "All",
+        var next = new FilterRequest(_structureScope?.Authority ?? SelectedDomainKey, SelectedSource ?? "All Traffic", MethodFilter ?? "All",
             StatusFilter ?? "All", UrlFilter ?? "", UseRegexFilter, ContentTypeFilter ?? "", SelectedTimeRange ?? "All",
             MinResponseKb ?? "", MaxResponseKb ?? "", _order,
             Environment.TickCount64 + (immediate ? 0 : 150), new CancellationTokenSource(),
-            _excludedAuthorities.Count == 0 ? null : new HashSet<string>(_excludedAuthorities, StringComparer.Ordinal));
+            _excludedAuthorities.Count == 0 ? null : new HashSet<string>(_excludedAuthorities, StringComparer.Ordinal),
+            _metrics != null ? Stopwatch.GetTimestamp() : 0, domainSelection, _structureScope);
         Interlocked.Exchange(ref _requestedFilter, next)?.Cancel();
         SearchProgress = "";
     }
@@ -578,6 +603,7 @@ public partial class MainViewModel : ObservableObject
                     continue;
                 }
 
+                var dispatch = _metrics != null ? Stopwatch.GetTimestamp() : 0;
                 await MainThread.InvokeOnMainThreadAsync(() =>
                 {
                     if (stop.IsCancellationRequested) return;
@@ -586,9 +612,22 @@ public partial class MainViewModel : ObservableObject
                     if ((newFilter || bodySearch != null) && !ReferenceEquals(request, _requestedFilter)) { force = true; return; }
                     SearchProgress = "";
                     var started = Stopwatch.GetTimestamp();
-                    Apply(change, activeOrder, matches, replacement, nextRows);
+                    if (dispatch != 0) _metrics!.Elapsed(WorkspaceMeasure.Dispatch, dispatch);
                     _displayOrder = activeOrder;
+                    Apply(change, activeOrder, matches, replacement, nextRows);
                     _lastUiMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                    if (_metrics is { } metrics)
+                    {
+                        metrics.Record(WorkspaceMeasure.Batch, _lastUiMs);
+                        metrics.Record(WorkspaceMeasure.DirtyRows, change.Changed.Length);
+                        if (RealizedRows is { } count) metrics.Record(WorkspaceMeasure.RealizedRows, count());
+                        metrics.SetSession(_retained, _coalesced, _bodies.ReservedBytes);
+                        if (newFilter && request is { Started: > 0 })
+                        {
+                            metrics.Elapsed(WorkspaceMeasure.Filter, request.Started);
+                            if (request.DomainSelection) metrics.Elapsed(WorkspaceMeasure.DomainSelection, request.Started);
+                        }
+                    }
                     if (ShowWorkspaceTools) UpdateDiagnostics();
                 });
             }
@@ -629,12 +668,13 @@ public partial class MainViewModel : ObservableObject
                         _rows.Add(row.Id, row);
                         VisibleRequests.Insert(FindRow(info, order), row);
                         if (info.Revision == 0 || info.Sequence > _lastProjectedId) added++;
+                        if (_metrics is { } metrics && info.CapturedTimestamp != 0)
+                            metrics.Elapsed(WorkspaceMeasure.CaptureToUi, info.CapturedTimestamp);
                     }
                     else
                     {
-                        var index = FindRow(row.Snapshot, order);
                         var reorder = order.Compare(row.Snapshot, info) != 0;
-                        if (reorder) VisibleRequests.RemoveAt(index);
+                        if (reorder) VisibleRequests.RemoveAt(FindRow(row.Snapshot, order));
                         row.Apply(info);
                         if (reorder)
                         {
@@ -656,6 +696,7 @@ public partial class MainViewModel : ObservableObject
             }
             if (selectionChanged) RestoreSelectionRequested?.Invoke();
             ApplyDomains(change);
+            if (change.Reset || change.Removed.Length != 0 || change.Retained != _retained || added != 0) _lastStructureTreeUpdate++;
             _retained = change.Retained;
             _active = change.Active;
             _domainCount = change.DomainCount;
@@ -704,23 +745,32 @@ public partial class MainViewModel : ObservableObject
         _updatingSelection = true;
         foreach (var stats in change.Domains)
         {
+            var isNew = false;
             if (!_domains.TryGetValue(stats.Authority, out var domain))
             {
                 if (stats.Total == 0) continue;
                 domain = new() { Name = stats.Authority, IsFavorite = Workspace.Favorites.Contains(stats.Authority) };
                 _domains.Add(domain.Name, domain);
-                if (MatchesDomainSearch(domain))
-                    VisibleDomains.Insert(DomainPosition(domain.Name), domain);
+                isNew = true;
             }
             if (stats.Total == 0 && !domain.IsFavorite)
             {
                 RemoveDomain(domain.Name);
                 continue;
             }
+            var activityChanged = domain.LastActivity != stats.LastActivity;
+            var oldPosition = !isNew && DomainsByRecentActivity && activityChanged ? VisibleDomains.IndexOf(domain) : -1;
             domain.Count = stats.Total;
             domain.Active = stats.Active;
             domain.Errors = stats.Errors;
             domain.LastActivity = stats.LastActivity;
+            if (isNew && MatchesDomainSearch(domain))
+                VisibleDomains.Insert(DomainPosition(domain), domain);
+            else if (oldPosition >= 0)
+            {
+                var next = DomainPosition(domain, oldPosition);
+                if (next != oldPosition) VisibleDomains.Move(oldPosition, next);
+            }
         }
         _updatingSelection = false;
         if (SelectedDomain?.Name != SelectedDomainKey && SelectedDomainKey is { } keySelected &&
@@ -734,25 +784,35 @@ public partial class MainViewModel : ObservableObject
 
     private void RemoveDomain(string key)
     {
-        _domains.Remove(key);
-        var position = DomainPosition(key);
-        if (position < VisibleDomains.Count && VisibleDomains[position].Name == key) VisibleDomains.RemoveAt(position);
+        if (!_domains.Remove(key, out var domain)) return;
+        var position = DomainsByRecentActivity ? VisibleDomains.IndexOf(domain) : DomainPosition(domain);
+        if (position >= 0 && position < VisibleDomains.Count && ReferenceEquals(VisibleDomains[position], domain))
+            VisibleDomains.RemoveAt(position);
     }
 
     private bool MatchesDomainSearch(DomainEntry domain) => domain.Name.Contains(FilterText, StringComparison.OrdinalIgnoreCase);
 
-    private int DomainPosition(string name)
+    private int DomainPosition(DomainEntry target, int skip = -1)
     {
         var left = 0;
-        var right = VisibleDomains.Count;
+        var right = VisibleDomains.Count - (skip < 0 ? 0 : 1);
         while (left < right)
         {
             var mid = left + (right - left) / 2;
-            if (string.CompareOrdinal(VisibleDomains[mid].Name, name) < 0) left = mid + 1;
+            if (CompareDomain(VisibleDomains[skip >= 0 && mid >= skip ? mid + 1 : mid], target) < 0) left = mid + 1;
             else right = mid;
         }
         return left;
     }
+
+    private int CompareDomain(DomainEntry left, DomainEntry right)
+    {
+        var recent = DomainsByRecentActivity ? right.LastActivity.CompareTo(left.LastActivity) : 0;
+        return recent != 0 ? recent : string.CompareOrdinal(left.Name, right.Name);
+    }
+
+    [RelayCommand] private void ToggleDomainOrder() => DomainsByRecentActivity = !DomainsByRecentActivity;
+    partial void OnDomainsByRecentActivityChanged(bool value) => UpdateDomainVisibility();
 
     private void UpdateDomainVisibility()
     {
@@ -760,7 +820,7 @@ public partial class MainViewModel : ObservableObject
         try
         {
             VisibleDomains.Clear();
-            foreach (var item in _domains.Values.Where(MatchesDomainSearch).OrderBy(item => item.Name, StringComparer.Ordinal))
+            foreach (var item in _domains.Values.Where(MatchesDomainSearch).Order(Comparer<DomainEntry>.Create(CompareDomain)))
                 VisibleDomains.Add(item);
             SelectedDomain = VisibleDomains.FirstOrDefault(item => item.Name == SelectedDomainKey);
         }
@@ -778,7 +838,7 @@ public partial class MainViewModel : ObservableObject
         IsDenseRows = Workspace.IsDenseRows;
         IsSidebarCollapsed = Workspace.SidebarCollapsed;
         PortText = Workspace.Port.ToString();
-        TakeOverSystemProxy = Workspace.TakeOverSystemProxy;
+        TakeOverSystemProxy = SupportsSystemProxy && Workspace.TakeOverSystemProxy;
         RetentionLimit = Workspace.RetentionLimit;
         RetentionAgeMinutes = Workspace.RetentionAgeMinutes > 0 ? Workspace.RetentionAgeMinutes.ToString() : "";
         MemoryBudgetMb = Workspace.MemoryBudgetMb.ToString();
@@ -788,6 +848,7 @@ public partial class MainViewModel : ObservableObject
         Theme = Workspace.Theme;
         ApplyTheme();
         ApplyRetention();
+        LoadBodyCapture();
         foreach (var favorite in Workspace.Favorites) _domains.Add(favorite, new() { Name = favorite, IsFavorite = true });
         UpdateDomainVisibility();
         foreach (var name in Workspace.SavedFilters.Keys.Order(StringComparer.OrdinalIgnoreCase)) SavedFilterNames.Add(name);

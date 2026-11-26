@@ -29,6 +29,12 @@ public partial class Sidebar : ContentView
         FilterEntry?.Focus();
     }
 
+    private void OnStructureNodeClicked(object? sender, EventArgs e)
+    {
+        if (sender is Button { CommandParameter: Services.UrlStructureNode node })
+            _viewModel?.OpenStructureNodeCommand.Execute(node);
+    }
+
     protected override void OnBindingContextChanged()
     {
         base.OnBindingContextChanged();
@@ -51,7 +57,7 @@ public partial class Sidebar : ContentView
     private async void OnSidebarLoaded(object? sender, EventArgs e)
     {
         Loaded -= OnSidebarLoaded;
-        if (Preferences.Default.Get(GroupViewPreference, false))
+        if (!Services.AppProfile.IsIsolated && Preferences.Default.Get(GroupViewPreference, false))
             await EnableGroupingAsync();
     }
 
@@ -64,7 +70,7 @@ public partial class Sidebar : ContentView
         }
         else await EnableGroupingAsync();
 
-        Preferences.Default.Set(GroupViewPreference, _grouped);
+        if (!Services.AppProfile.IsIsolated) Preferences.Default.Set(GroupViewPreference, _grouped);
     }
 
     private async Task EnableGroupingAsync()
@@ -135,7 +141,7 @@ public partial class Sidebar : ContentView
     }
 
     private static SidebarAuthorityGroup CreateGroup(string name, List<DomainEntry> children) =>
-        new(name, children, !Preferences.Default.Get(name, false, CollapsedGroupsPreference));
+        new(name, children, Services.AppProfile.IsIsolated || !Preferences.Default.Get(name, false, CollapsedGroupsPreference));
 
     private void OnVisibleDomainsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -207,8 +213,11 @@ public partial class Sidebar : ContentView
     {
         if (sender is not Button button || button.BindingContext is not SidebarAuthorityGroup group) return;
         var expanded = !group.IsExpanded;
-        if (expanded) Preferences.Default.Remove(group.Name, CollapsedGroupsPreference);
-        else Preferences.Default.Set(group.Name, true, CollapsedGroupsPreference);
+        if (!Services.AppProfile.IsIsolated)
+        {
+            if (expanded) Preferences.Default.Remove(group.Name, CollapsedGroupsPreference);
+            else Preferences.Default.Set(group.Name, true, CollapsedGroupsPreference);
+        }
 
         _changingPresentation = true;
         try { group.SetExpanded(expanded); }

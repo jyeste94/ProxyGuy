@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ProxyGuy.Helpers;
@@ -20,6 +21,7 @@ public sealed class RequestInspectorViewModel : ObservableObject
     private IReadOnlyList<KeyValuePair<string, string>> _rows = [];
     private IReadOnlyList<JsonTreeRow> _jsonRows = [];
     private bool _treeFallback;
+    internal Action<long>? PreviewMeasured { get; set; }
 
     public RequestInspectorViewModel()
     {
@@ -42,7 +44,7 @@ public sealed class RequestInspectorViewModel : ObservableObject
     public bool IsResponse => !IsRequest;
     public string Section => IsRequest ? _requestSection : _responseSection;
     private bool IsJsonSection => Section == "JSON Tree";
-    private bool IsBodySection => Section is "Body" or "Pretty" or "Raw" or "JSON Tree";
+    private bool IsBodySection => Section is "Body" or "Pretty" or "Raw" or "JSON Tree" or "Hex";
     public bool ShowsCode => IsBodySection && (!IsJsonSection || _treeFallback);
     public bool ShowsRows => !IsBodySection;
     public bool ShowsTree => IsJsonSection && !_treeFallback;
@@ -94,8 +96,8 @@ public sealed class RequestInspectorViewModel : ObservableObject
 
     private void ChooseSection(string? section)
     {
-        if (section is not ("Overview" or "Headers" or "Query" or "Cookies" or "Authorization" or "Body" or "Pretty" or "Raw" or "JSON Tree") ||
-            section == Section || (IsResponse && section == "Query")) return;
+        if (section is not ("Overview" or "Headers" or "Query" or "Cookies" or "Authorization" or "Body" or "Pretty" or "Raw" or "JSON Tree" or "Hex" or "Timing") ||
+            section == Section || (IsResponse && section == "Query") || (IsRequest && section == "Timing")) return;
         if (IsRequest) _requestSection = section;
         else _responseSection = section;
         SectionChanged();
@@ -117,17 +119,25 @@ public sealed class RequestInspectorViewModel : ObservableObject
         inactive.Cancel();
         if (!IsJsonSection) active.CancelTreeWork();
         if (_current is null || (IsResponse && _current.StatusCode == 0) || !IsBodySection ||
-            !active.Body.IsAvailable || (Section == "Raw" && !BodyStorage.IsText(active.Body)))
+            !active.Body.HasStoredBytes || (Section == "Raw" && !BodyStorage.IsText(active.Body)))
         {
             active.Cancel();
             RenderPane();
             return;
         }
 
+        var hex = Section == "Hex";
+        if (active.PreviewIsHex != hex)
+        {
+            active.Cancel();
+            active.Preview = null;
+            active.Error = null;
+            active.PreviewIsHex = hex;
+        }
         CancellationTokenSource? read = null;
         if (active.Preview is null && active.Error is null && active.Read is null)
             active.Read = read = new();
-        if (IsJsonSection && active is { Preview: { IsBinary: false, Text.Length: > 0 } preview, TreeParsed: false, TreeWork: null })
+        if (IsJsonSection && active is { Preview: { IsBinary: false, IsTruncated: false, Text.Length: > 0 } preview, TreeParsed: false, TreeWork: null })
         {
             _ = RunTreeWorkAsync(active, token => JsonTree.Parse(preview.Text, token), tree =>
             {
@@ -138,23 +148,24 @@ public sealed class RequestInspectorViewModel : ObservableObject
         }
 
         RenderPane();
-        if (read is not null) _ = LoadAsync(active, read);
+        if (read is not null) _ = LoadAsync(active, read, hex);
     }
 
-    private async Task LoadAsync(BodySlot slot, CancellationTokenSource read)
+    private async Task LoadAsync(BodySlot slot, CancellationTokenSource read, bool hex)
     {
         var token = read.Token;
         var body = slot.Body;
+        var started = PreviewMeasured is not null ? Stopwatch.GetTimestamp() : 0;
         try
         {
-            var preview = await Task.Run(() => ReadPreviewAsync(body, token), token);
+            var preview = await Task.Run(() => ReadPreviewAsync(body, hex, token), token);
             if (ReferenceEquals(read, slot.Read)) slot.Preview = preview;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             if (ReferenceEquals(read, slot.Read))
-                slot.Error = "Captured body could not be read. It may no longer be in storage.";
+                slot.Error = "Stored body unavailable for preview (read or content decoding failed).";
         }
         finally
         {
@@ -163,17 +174,26 @@ public sealed class RequestInspectorViewModel : ObservableObject
             {
                 slot.Read = null;
                 UpdatePane();
+                if (started != 0) PreviewMeasured?.Invoke(started);
             }
         }
     }
 
-    private static async Task<BodyPreview> ReadPreviewAsync(CapturedBody body, CancellationToken token)
+    private static async Task<BodyPreview> ReadPreviewAsync(CapturedBody body, bool hex, CancellationToken token)
     {
-        if (BodyStorage.IsText(body))
+        if (!hex && BodyStorage.IsText(body))
         {
-            var text = await BodyStorage.LoadTextAsync(body, token).ConfigureAwait(false);
-            // A payload without a media type is provisionally treated as text by storage.
-            if (!string.IsNullOrWhiteSpace(body.ContentType) || !text.Contains('\0')) return new(text, false, "");
+            try
+            {
+                var text = await BodyStorage.LoadTextPreviewAsync(body, token).ConfigureAwait(false);
+                var truncated = text.IsTruncated || body.IsTruncated;
+                if (!string.IsNullOrWhiteSpace(body.ContentType) || !text.Text.Contains('\0'))
+                    return new(text.Text, false, truncated ? "Decoded prefix only" : "", truncated);
+            }
+            catch (Exception exception) when (exception is NotSupportedException or InvalidDataException)
+            {
+                // An unknown coding or an incomplete compressed stream is inspectable as encoded bytes.
+            }
         }
 
         await using var stream = BodyStorage.OpenRead(body) ?? throw new IOException("Captured body has no storage.");
@@ -181,7 +201,7 @@ public sealed class RequestInspectorViewModel : ObservableObject
         var count = await stream.ReadAtLeastAsync(bytes, bytes.Length, false, token).ConfigureAwait(false);
         var shown = Math.Min(count, InspectorFormatting.HexPreviewBytes);
         var detail = shown < count ? $"First {shown:N0} bytes shown" : $"{shown:N0} bytes shown";
-        return new(InspectorFormatting.Hex(bytes.AsSpan(0, shown)), true, detail);
+        return new(InspectorFormatting.Hex(bytes.AsSpan(0, shown)), true, detail, body.IsTruncated || shown < count);
     }
 
     private async Task RunTreeWorkAsync<T>(BodySlot slot, Func<CancellationToken, T> work, Action<T> apply)
@@ -243,7 +263,7 @@ public sealed class RequestInspectorViewModel : ObservableObject
         var info = _current;
         var slot = ActiveSlot;
         var preview = slot.Preview;
-        var fallback = IsJsonSection && (preview is { IsBinary: true } || (slot.TreeParsed && slot.Tree is null));
+        var fallback = IsJsonSection && (preview is { IsBinary: true } or { IsTruncated: true } || (slot.TreeParsed && slot.Tree is null));
         if (_treeFallback != fallback)
         {
             _treeFallback = fallback;
@@ -273,6 +293,14 @@ public sealed class RequestInspectorViewModel : ObservableObject
                 "Query" => TrafficAuthority.ParseQuery(info.Authority.Path ?? info.Url).ToArray(),
                 "Cookies" => InspectorFormatting.Cookies(headers, IsResponse).ToArray(),
                 "Authorization" => AuthorizationHeaders(headers, IsResponse).ToArray(),
+                "Timing" => [
+                    new("Started UTC", info.Time.ToString("O", CultureInfo.InvariantCulture)),
+                    new("Response headers UTC", info.ResponseStartedAt?.ToString("O", CultureInfo.InvariantCulture) ?? "—"),
+                    new("Completed UTC", info.CompletedAt?.ToString("O", CultureInfo.InvariantCulture) ?? "—"),
+                    new("Time to response headers", FormatDuration(info.Ttfb)),
+                    new("Headers to completion", FormatDuration(info.Duration is { } total && info.Ttfb is { } start && total >= start ? total - start : null)),
+                    new("Total time", FormatDuration(info.Duration))
+                ],
                 _ => Overview(info, slot.Body)
             };
             Notice = noResponse ? missingMessage : Rows.Count != 0 ? "" : Section switch
@@ -302,6 +330,7 @@ public sealed class RequestInspectorViewModel : ObservableObject
             {
                 null => state,
                 { IsBinary: true } => $"JSON Tree unavailable for a binary body · {preview.Detail} in hex",
+                { IsTruncated: true } => "JSON Tree requires the complete decoded body. Showing the available prefix.",
                 { Text.Length: 0 } => "Captured body is empty",
                 _ when slot.TreeWork is not null => slot.TreeParsed ? "Updating JSON tree…" : "Parsing JSON…",
                 _ when fallback => $"Invalid JSON or nesting beyond {JsonTree.MaxDepth} levels. Showing original decoded text.",
@@ -317,8 +346,8 @@ public sealed class RequestInspectorViewModel : ObservableObject
             var head = InspectorFormatting.RawHead(info, IsResponse);
             var decoded = preview is { IsBinary: false };
             CodeText = decoded ? string.Concat(head, preview!.Text) : head;
-            var bodyNote = decoded ? "Body shown as decoded text" :
-                slot.Body.IsAvailable && (preview is { IsBinary: true } || !BodyStorage.IsText(slot.Body))
+            var bodyNote = decoded ? (preview!.IsTruncated ? "Decoded body prefix" : "Body shown as decoded text") :
+                slot.Body.HasStoredBytes && (preview is { IsBinary: true } || !BodyStorage.IsText(slot.Body))
                     ? "Binary body not included; see Body for its hex preview"
                     : state;
             Notice = $"Reconstructed HTTP, not wire bytes · {bodyNote}";
@@ -331,19 +360,24 @@ public sealed class RequestInspectorViewModel : ObservableObject
         else if (preview.IsBinary)
         {
             CodeText = preview.Text;
-            Notice = $"Binary hex preview · {preview.Detail}";
+            Notice = $"Hex preview of stored bytes · {preview.Detail}" + (slot.Body.IsTruncated ? " · retained prefix" : "");
         }
         else if (Section == "Pretty")
         {
-            var (isFormatted, text) = preview.Pretty ??= (
-                InspectorFormatting.TryPrettyJson(preview.Text, slot.Body, out var formatted), formatted);
+            if (preview.Pretty is null)
+            {
+                var textToShow = preview.Text;
+                var formatted = !preview.IsTruncated && InspectorFormatting.TryPrettyJson(preview.Text, slot.Body, out textToShow);
+                preview.Pretty = (formatted, textToShow);
+            }
+            var (isFormatted, text) = preview.Pretty.Value;
             CodeText = text;
-            Notice = isFormatted ? "Formatted JSON · decoded text" : "JSON formatting unavailable; showing original decoded text";
+            Notice = preview.IsTruncated ? preview.Detail : isFormatted ? "Formatted JSON · decoded text" : "JSON formatting unavailable; showing original decoded text";
         }
         else
         {
             CodeText = preview.Text;
-            Notice = preview.Text.Length == 0 ? "Captured body is empty" : "Decoded text";
+            Notice = preview.IsTruncated ? preview.Detail : preview.Text.Length == 0 ? "Captured body is empty" : "Decoded text";
         }
     }
 
@@ -380,14 +414,14 @@ public sealed class RequestInspectorViewModel : ObservableObject
         return rows;
     }
 
-    private string BodyState(RequestInfo info, CapturedBody body) => body.IsAvailable ? "Captured body" :
+    private string BodyState(RequestInfo info, CapturedBody body) => body.State == Models.BodyState.Available ? "Captured body" :
         IsRequest && info.IsActive && body == default ? "Waiting for request body metadata" : body.StateText;
 
     private static string FormatDuration(TimeSpan? duration) => duration is { } time ? $"{time.TotalMilliseconds:N0} ms" : "—";
     private static string FormatSize(long? size) => size is >= 0 ? $"{size:N0}" : "Unknown";
     private static string OrUnknown(string? value) => string.IsNullOrEmpty(value) ? "Unknown" : value;
 
-    private sealed record BodyPreview(string Text, bool IsBinary, string Detail)
+    private sealed record BodyPreview(string Text, bool IsBinary, string Detail, bool IsTruncated)
     {
         public (bool Formatted, string Text)? Pretty { get; set; }
     }
@@ -397,6 +431,7 @@ public sealed class RequestInspectorViewModel : ObservableObject
         public CapturedBody Body;
         public CancellationTokenSource? Read;
         public BodyPreview? Preview;
+        public bool PreviewIsHex;
         public string? Error;
         public CancellationTokenSource? TreeWork;
         public JsonTree? Tree;

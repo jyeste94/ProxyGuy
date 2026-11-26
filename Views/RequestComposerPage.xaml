@@ -14,7 +14,7 @@
                        TextColor="{StaticResource TextPrimaryColor}" />
                 <Label Grid.Column="1" Text="Edita y revisa la solicitud antes de enviarla"
                        VerticalOptions="Center" TextColor="{StaticResource TextSecondaryColor}" />
-                <Button Grid.Column="2" Text="Cerrar" Style="{StaticResource GhostButtonStyle}"
+                <Button Grid.Column="2" Text="Cerrar" AutomationId="ComposerClose" Style="{StaticResource GhostButtonStyle}"
                         Clicked="OnCloseClicked" />
             </Grid>
         </Border>
@@ -26,7 +26,7 @@
                         <Grid ColumnDefinitions="125,*" ColumnSpacing="12">
                             <Picker Title="Método" ItemsSource="{Binding MethodOptions}"
                                     SelectedItem="{Binding Method, Mode=TwoWay}" />
-                            <Entry Grid.Column="1" Placeholder="https://servidor/ruta"
+                            <Entry Grid.Column="1" Placeholder="https://servidor/ruta" AutomationId="ComposerUrl"
                                    Keyboard="Url" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
                                    Text="{Binding Url, Mode=TwoWay}" />
                         </Grid>
@@ -96,7 +96,7 @@
                 </Border>
 
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" IsEnabled="{Binding CanEdit}">
-                    <CheckBox IsChecked="{Binding IsAuthorized, Mode=TwoWay}"
+                    <CheckBox IsChecked="{Binding IsAuthorized, Mode=TwoWay}" AutomationId="ComposerAuthorize"
                               SemanticProperties.Description="Confirmo que tengo autorización para enviar la solicitud" />
                     <Label Grid.Column="1" Text="Confirmo que tengo autorización para enviar esta solicitud."
                            VerticalOptions="Center" />
@@ -112,7 +112,7 @@
                 <Border Style="{StaticResource SubtleCardStyle}">
                     <VerticalStackLayout Spacing="8">
                         <Label Text="Respuesta" Style="{StaticResource SectionTitleLabelStyle}" />
-                        <Label Text="{Binding StatusMessage}" FontAttributes="Bold" />
+                        <Label Text="{Binding StatusMessage}" AutomationId="ComposerStatus" FontAttributes="Bold" />
                         <Label Text="{Binding PreviewNote}" TextColor="{StaticResource TextSecondaryColor}" />
                         <Editor HeightRequest="200" Text="{Binding ResponsePreview, Mode=OneWay}" IsReadOnly="True"
                                 Style="{StaticResource CodeEditorStyle}" />

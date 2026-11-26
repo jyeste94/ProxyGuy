@@ -55,7 +55,7 @@ public sealed class BreakpointManager
 
     // The engine passes a complete, bounded body or null. Never read from the request stream here.
     public async Task<bool> InterceptRequestAsync(
-        SessionEventArgs args, CancellationToken stopToken, string? boundedBody = null)
+        SessionEventArgs args, CancellationToken stopToken, string? boundedBody = null, int maxBodyBytes = 64 * 1024)
     {
         var request = args.HttpClient.Request;
         var url = request.Url;
@@ -102,7 +102,10 @@ public sealed class BreakpointManager
             }
 
             if (result.EditedBody is { } editedBody)
+            {
+                if (request.Encoding.GetByteCount(editedBody) > maxBodyBytes) return Terminate(args);
                 args.SetRequestBodyString(editedBody);
+            }
 
             return true;
         }

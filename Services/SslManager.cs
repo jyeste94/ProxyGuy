@@ -42,6 +42,22 @@ public class SslManager
         return false;
     }
 
+    internal byte[]? GetOriginRoot(string host)
+    {
+        var normalized = NormalizeHost(host);
+        if (normalized is null) return null;
+        foreach (var rule in Volatile.Read(ref _enabledRules))
+            if (rule.OriginRoot is { } root && rule.Matches(normalized)) return root;
+        return null;
+    }
+
+    internal bool SetOriginRoot(SslRule rule, byte[]? der)
+    {
+        if (!Rules.Contains(rule) || !TryParseRule(rule.HostPattern, out var parsed) || parsed.IsWildcard) return false;
+        rule.OriginRoot = der;
+        return true;
+    }
+
     public bool AddRule(string pattern)
     {
         if (!TryParseRule(pattern, out var parsed))
@@ -89,7 +105,7 @@ public class SslManager
 
     private void OnRuleChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(SslRule.IsEnabled) or nameof(SslRule.HostPattern))
+        if (e.PropertyName is nameof(SslRule.IsEnabled) or nameof(SslRule.HostPattern) or nameof(SslRule.OriginRoot))
             PublishRules();
     }
 
@@ -98,8 +114,10 @@ public class SslManager
         var snapshot = new List<HostRule>(Rules.Count);
         foreach (var rule in Rules)
         {
-            if (rule.IsEnabled && TryParseRule(rule.HostPattern, out var parsed))
-                snapshot.Add(parsed);
+            if (!rule.IsEnabled || !TryParseRule(rule.HostPattern, out var parsed)) continue;
+            if (!parsed.IsWildcard && rule.OriginRoot is { } supplied && TlsOriginTrust.TryReadRoot(supplied, out var root))
+                parsed = parsed with { OriginRoot = root };
+            snapshot.Add(parsed);
         }
 
         Volatile.Write(ref _enabledRules, snapshot);
@@ -150,7 +168,7 @@ public class SslManager
         return host;
     }
 
-    private readonly record struct HostRule(string Host, bool IsWildcard)
+    private readonly record struct HostRule(string Host, bool IsWildcard, byte[]? OriginRoot = null)
     {
         public bool Matches(string candidate)
         {

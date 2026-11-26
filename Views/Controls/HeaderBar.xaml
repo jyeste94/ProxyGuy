@@ -16,7 +16,15 @@
             <Button Text="Pause recording" Style="{StaticResource DesktopButton}" Command="{Binding ToggleRecordingCommand}" ToolTipProperties.Text="Pause without stopping the proxy">
                 <Button.Triggers><DataTrigger TargetType="Button" Binding="{Binding IsRecording}" Value="False"><Setter Property="Text" Value="Resume recording" /></DataTrigger></Button.Triggers>
             </Button>
-            <Button Text="Clear" Style="{StaticResource DesktopButton}" Command="{Binding ClearCommand}" ToolTipProperties.Text="Clear session (Ctrl+L)" />
+            <Button Text="Clear" AutomationId="WorkspaceClearButton" Style="{StaticResource DesktopButton}" Command="{Binding ClearCommand}"
+                    ToolTipProperties.Text="Clear session (Ctrl+L)">
+                <Button.Triggers><DataTrigger TargetType="Button" Binding="{Binding ConfirmingClear}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></Button.Triggers>
+            </Button>
+            <Button Text="Clear session" AutomationId="WorkspaceConfirmClear" IsVisible="{Binding ConfirmingClear}"
+                    Style="{StaticResource DesktopButton}" Command="{Binding ConfirmClearCommand}"
+                    ToolTipProperties.Text="Remove all retained requests and bodies, including pins" />
+            <Button Text="Keep traffic" IsVisible="{Binding ConfirmingClear}"
+                    Style="{StaticResource DesktopButton}" Command="{Binding CancelClearCommand}" />
             <Button Text="Compose" Style="{StaticResource DesktopButton}" Command="{Binding ComposeRequestCommand}" ToolTipProperties.Text="New request (Ctrl+N)" />
             <Button Text="SSL proxying" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToSslProxyingCommand}" />
             <Button Text="Breakpoints" Style="{StaticResource DesktopButton}" Command="{Binding NavigateToBreakpointsCommand}" />
@@ -26,6 +34,7 @@
         <HorizontalStackLayout Grid.Column="1" Spacing="6">
             <Button Text="Tools" Style="{StaticResource DesktopButton}" Command="{Binding ToggleToolsCommand}" />
             <Button Text="Settings" AutomationId="WorkspaceSettingsButton" Style="{StaticResource DesktopButton}" Command="{Binding ToggleSettingsCommand}" />
+            <Button Text="Help" Style="{StaticResource DesktopButton}" Command="{Binding ShowConnectionHelpCommand}" ToolTipProperties.Text="How to connect a client and test ProxyGuy locally" />
         </HorizontalStackLayout>
     </Grid>
 </ContentView>

@@ -18,6 +18,7 @@ public sealed class UiPreferences
     public int RetentionAgeMinutes { get; set; }
     public int MemoryBudgetMb { get; set; } = 128;
     public int BodyQuotaMb { get; set; } = 256;
+    public ProxyGuy.Models.BodyCaptureOptions? BodyCapture { get; set; }
     public HashSet<string> Favorites { get; set; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> SavedFilters { get; set; } = new(StringComparer.Ordinal);
     public List<TrafficColumnPreference> TrafficColumns { get; set; } = [];

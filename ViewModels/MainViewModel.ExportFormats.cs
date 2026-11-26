@@ -65,10 +65,15 @@ public partial class MainViewModel
         string body;
         if (!payload.IsAvailable) body = $"[ProxyGuy: {payload.StateText}]";
         else if (!BodyStorage.IsText(payload)) body = "[ProxyGuy: binary body not included]";
+        else if (!BodyStorage.IsIdentity(payload.ContentEncoding)) body = "[ProxyGuy: content-encoded body not included]";
         else
         {
-            try { body = await BodyStorage.LoadTextAsync(payload, token).ConfigureAwait(false); }
-            catch (FileNotFoundException) { body = "[ProxyGuy: captured body was removed by retention]"; }
+            try
+            {
+                var preview = await BodyStorage.LoadTextPreviewAsync(payload, token).ConfigureAwait(false);
+                body = preview.IsTruncated ? "[ProxyGuy: body exceeds the text export limit]" : preview.Text;
+            }
+            catch (IOException) { body = "[ProxyGuy: captured body is no longer available]"; }
         }
         await writer.WriteAsync(body.AsMemory(), token).ConfigureAwait(false);
     }

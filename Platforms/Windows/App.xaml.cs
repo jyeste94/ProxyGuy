@@ -17,6 +17,7 @@ namespace ProxyGuy.WinUI
         public App()
         {
             this.InitializeComponent();
+            UnhandledException += (_, args) => CrashLogger.Log("WinUI unhandled exception", args.Exception);
         }
 
         protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();

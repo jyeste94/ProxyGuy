@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using ProxyGuy.Models;
@@ -9,13 +10,21 @@ public static class CurlHelper
     public static async Task<string> GenerateCurlAsync(RequestInfo requestInfo, CancellationToken cancellationToken = default)
     {
         RequestReplay.ValidateUrl(requestInfo.Url);
-        var body = await RequestReplay.LoadTextAsync(requestInfo, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var source = RequestReplay.OpenCompleteBody(requestInfo);
+        var body = source == null ? null :
+            await RequestReplay.TryReadTextAsync(source, requestInfo.RequestPayload, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
 
         // Large bodies exceed the per-argument limit on some shells. Feed them through stdin.
-        var pipeBody = body?.Length > 32 * 1024;
+        var pipeBody = source != null && (body is null || body.Length > 32 * 1024);
         var command = new StringBuilder();
-        if (body != null && pipeBody)
+        if (source != null && body == null)
+        {
+            source.Position = 0;
+            await AppendBinaryPipeAsync(command, source, cancellationToken).ConfigureAwait(false);
+        }
+        else if (body != null && pipeBody)
         {
             command.Append("printf '%s'");
             for (var start = 0; start < body.Length;)
@@ -33,15 +42,16 @@ public static class CurlHelper
         command.Append("curl --globoff --proto '=http,https'");
         command.Append(" \\\n  --url ");
         AppendQuoted(command, requestInfo.Url);
-        if (body == null && requestInfo.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
+        if (source == null && requestInfo.Method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
             command.Append(" \\\n  --head");
-        else if (body != null || !requestInfo.Method.Equals("GET", StringComparison.OrdinalIgnoreCase))
+        else if (source != null || !requestInfo.Method.Equals("GET", StringComparison.OrdinalIgnoreCase))
         {
             command.Append(" \\\n  --request ");
             AppendQuoted(command, requestInfo.Method);
         }
 
         var hasContentType = false;
+        var hasContentEncoding = false;
         foreach (var header in requestInfo.RequestHeaders)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -53,20 +63,61 @@ public static class CurlHelper
             AppendEscaped(command, header.Value);
             command.Append('\'');
             hasContentType |= header.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase);
+            hasContentEncoding |= header.Key.Equals("Content-Encoding", StringComparison.OrdinalIgnoreCase);
         }
-        if (body != null)
+        if (source != null)
         {
             if (!hasContentType)
-                command.Append(" \\\n  --header 'Content-Type:'");
+            {
+                if (requestInfo.RequestPayload.ContentType is { Length: > 0 } contentType)
+                {
+                    command.Append(" \\\n  --header ");
+                    AppendQuoted(command, $"Content-Type: {contentType}");
+                }
+                else command.Append(" \\\n  --header 'Content-Type:'");
+            }
+            if (!hasContentEncoding && requestInfo.RequestPayload.ContentEncoding is { Length: > 0 } contentEncoding)
+            {
+                command.Append(" \\\n  --header ");
+                AppendQuoted(command, $"Content-Encoding: {contentEncoding}");
+            }
             if (pipeBody)
                 command.Append(" \\\n  --data-binary @-");
             else
             {
                 command.Append(" \\\n  --data-raw ");
-                AppendQuoted(command, body);
+                AppendQuoted(command, body!);
             }
         }
         return command.ToString();
+    }
+
+    private static async Task AppendBinaryPipeAsync(StringBuilder command, Stream source, CancellationToken cancellationToken)
+    {
+        // The POSIX-shell command uses base64 -d to avoid encoding or NUL handling by the shell.
+        // Each non-final piece encodes a multiple of three bytes so no chunk introduces padding.
+        const int chunkBytes = 3072;
+        var buffer = ArrayPool<byte>.Shared.Rent(chunkBytes);
+        var chars = ArrayPool<char>.Shared.Rent(chunkBytes / 3 * 4);
+        try
+        {
+            command.Append("printf '%s'");
+            while (true)
+            {
+                var count = await source.ReadAtLeastAsync(buffer.AsMemory(0, chunkBytes), chunkBytes,
+                    false, cancellationToken).ConfigureAwait(false);
+                if (count == 0) break;
+                Convert.TryToBase64Chars(buffer.AsSpan(0, count), chars, out var written);
+                command.Append(" \\\n  '").Append(chars, 0, written).Append('\'');
+                if (count < chunkBytes) break;
+            }
+            command.Append(" | base64 -d | \\\n");
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(chars, clearArray: true);
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
     }
 
     private static void AppendQuoted(StringBuilder command, ReadOnlySpan<char> value)
@@ -108,9 +159,8 @@ internal static class RequestReplay
             throw new InvalidOperationException("Only absolute HTTP and HTTPS requests can be exported for replay.");
     }
 
-    internal static async Task<string?> LoadTextAsync(RequestInfo request, CancellationToken cancellationToken)
+    internal static Stream? OpenCompleteBody(RequestInfo request)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var body = request.RequestPayload;
         if (!body.HasBody)
         {
@@ -122,26 +172,18 @@ internal static class RequestReplay
                 throw new InvalidOperationException("The request body has not been captured; replay would send incomplete data.");
             return null;
         }
-        if (!body.IsAvailable || (body.DeclaredBytes.HasValue && body.DeclaredBytes != body.StoredBytes))
+        if (!body.IsAvailable || (body.DeclaredBytes ?? body.ObservedBytes ?? body.StoredBytes) != body.StoredBytes)
             throw new InvalidOperationException("The complete request body is not available; replay would send incomplete data.");
-        if (!BodyStorage.IsText(body) || (!string.IsNullOrWhiteSpace(body.ContentEncoding) &&
-            !string.Equals(body.ContentEncoding, "identity", StringComparison.OrdinalIgnoreCase)))
-            throw BadReplayBody();
 
         try
         {
-            await using var stream = BodyStorage.OpenRead(body);
+            var stream = BodyStorage.OpenRead(body);
             if (stream == null || stream.Length != body.StoredBytes)
+            {
+                stream?.Dispose();
                 throw new InvalidOperationException("The captured request body is no longer available.");
-            using var reader = new StreamReader(stream, StrictUtf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-            var text = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
-            if (text.Contains('\0'))
-                throw BadReplayBody();
-            return text;
-        }
-        catch (DecoderFallbackException)
-        {
-            throw BadReplayBody();
+            }
+            return stream;
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -149,6 +191,24 @@ internal static class RequestReplay
         }
     }
 
-    private static InvalidOperationException BadReplayBody() =>
-        new("The captured request body cannot be represented faithfully as UTF-8 text for replay.");
+    internal static async Task<string?> LoadTextAsync(RequestInfo request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var stream = OpenCompleteBody(request);
+        if (stream == null) return null;
+        return await TryReadTextAsync(stream, request.RequestPayload, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The captured request body cannot be represented faithfully as UTF-8 text for replay.");
+    }
+
+    internal static async Task<string?> TryReadTextAsync(Stream stream, CapturedBody body, CancellationToken cancellationToken)
+    {
+        if (!BodyStorage.IsText(body) || !BodyStorage.IsIdentity(body.ContentEncoding)) return null;
+        try
+        {
+            using var reader = new StreamReader(stream, StrictUtf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            var text = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            return text.Contains('\0') ? null : text;
+        }
+        catch (DecoderFallbackException) { return null; }
+    }
 }

@@ -88,6 +88,7 @@ public sealed class TrafficSessionTests(ITestOutputHelper output)
     public async Task CaptureBodyIsByteAccurateAndReadsCanBeCancelled()
     {
         await using var storage = NewStorage();
+        storage.SetMemoryQuota(0);
         var text = new string('ñ', 6000);
         var data = Encoding.UTF8.GetBytes(text);
         var metadata = new CapturedBody { DeclaredBytes = data.LongLength, ContentType = "text/plain; charset=utf-8" };

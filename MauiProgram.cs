@@ -20,10 +20,15 @@ namespace ProxyGuy
                         fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
                     });
 
+#if WINDOWS
+                builder.ConfigureMauiHandlers(handlers =>
+                    handlers.AddHandler<Views.Controls.CodeSurface, Views.Controls.CodeSurfaceHandler>());
+#endif
+
                 builder.Logging.AddDebug();
                 
                 // Services
-                builder.Services.AddSingleton(_ => new Helpers.BodyStorage(FileSystem.CacheDirectory,
+                builder.Services.AddSingleton(_ => new Helpers.BodyStorage(Services.AppProfile.CacheDirectory,
                     ex => CrashLogger.Log("Body storage", ex)));
                 builder.Services.AddSingleton<Services.TrafficSession>();
                 builder.Services.AddSingleton<ProxyServerService>();

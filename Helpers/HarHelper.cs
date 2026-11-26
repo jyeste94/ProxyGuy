@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using ProxyGuy.Models;
 using ProxyGuy.Models.Har;
@@ -105,7 +107,7 @@ public static class HarHelper
         }
 
         var (text, base64, comment) = await ReadBodyAsync(payload, redact, cancellationToken).ConfigureAwait(false);
-        response.Content.Size = payload.StoredBytes ?? info.ResponseSizeBytes;
+        response.Content.Size = info.ResponseSizeBytes;
         response.Content.MimeType = redact ? "" : payload.ContentType ?? "";
         response.Content.Text = text ?? base64;
         response.Content.Encoding = base64 == null ? null : "base64";
@@ -147,21 +149,12 @@ public static class HarHelper
             return (null, null, "Body omitted by export privacy settings.");
         if (!body.IsAvailable)
             return (null, null, body.StateText);
-        if (body.StoredBytes is not { } stored || (body.DeclaredBytes is { } declared && stored != declared))
+        if (body.StoredBytes is not { } stored || (body.DeclaredBytes ?? body.ObservedBytes ?? stored) != stored)
             return (null, null, "The complete body was not captured.");
 
         const string noBytes = "Body is no longer retained.";
         try
         {
-            if (!string.IsNullOrWhiteSpace(body.ContentType) && BodyStorage.IsText(body) &&
-                (string.IsNullOrWhiteSpace(body.ContentEncoding) ||
-                 string.Equals(body.ContentEncoding, "identity", StringComparison.OrdinalIgnoreCase)))
-            {
-                var text = await BodyStorage.LoadTextAsync(body, cancellationToken).ConfigureAwait(false);
-                if (!text.Contains('\uFFFD') && !text.Contains('\0'))
-                    return (text, null, null);
-            }
-
             await using var stream = BodyStorage.OpenRead(body);
             if (stream == null)
                 return (null, null, noBytes);
@@ -169,12 +162,29 @@ public static class HarHelper
                 return (null, null, "The complete body is no longer retained.");
             var bytes = GC.AllocateUninitializedArray<byte>(stored);
             await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-            return (null, Convert.ToBase64String(bytes), null);
+            if (stored <= (body.DecodedLimit ?? BodyCaptureOptions.DefaultMaxDecodedBytes) && BodyStorage.IsIdentity(body.ContentEncoding) &&
+                !string.IsNullOrWhiteSpace(body.ContentType) && BodyStorage.IsText(body) &&
+                TryRoundTripText(bytes, body.ContentType) is { } text)
+                return (text, null, null);
+            return (null, Convert.ToBase64String(bytes), BodyStorage.IsIdentity(body.ContentEncoding) ? null :
+                "Base64 contains the original content-encoded payload bytes.");
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             // Snapshot metadata can outlive files evicted from the live session.
             return (null, null, noBytes);
         }
+    }
+
+    private static string? TryRoundTripText(byte[] bytes, string contentType)
+    {
+        try
+        {
+            var charset = MediaTypeHeaderValue.TryParse(contentType, out var media) ? media.CharSet?.Trim('"') : null;
+            var encoding = Encoding.GetEncoding(charset ?? "utf-8", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+            var text = encoding.GetString(bytes);
+            return !text.Contains('\0') && bytes.AsSpan().SequenceEqual(encoding.GetBytes(text)) ? text : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return null; }
     }
 }

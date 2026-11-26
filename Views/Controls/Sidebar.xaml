@@ -3,10 +3,11 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:ProxyGuy.Views.Controls"
              xmlns:models="clr-namespace:ProxyGuy.Models"
+             xmlns:services="clr-namespace:ProxyGuy.Services"
              x:Class="ProxyGuy.Views.Controls.Sidebar"
              Loaded="OnSidebarLoaded"
              BackgroundColor="{AppThemeBinding Light={StaticResource SidebarLight}, Dark={StaticResource SidebarDark}}">
-    <Grid RowDefinitions="36,Auto,*" Padding="6,4" RowSpacing="4">
+    <Grid RowDefinitions="36,Auto,Auto,*" Padding="6,4" RowSpacing="4">
         <Grid ColumnDefinitions="Auto,*">
             <Button Text="☰" Command="{Binding ToggleSidebarCommand}" Style="{StaticResource DesktopButton}" ToolTipProperties.Text="Toggle sources (Ctrl+B)" />
             <Label Grid.Column="1" Text="SOURCES" Style="{StaticResource DesktopCaption}" Margin="8,0,0,0">
@@ -25,16 +26,28 @@
             <Entry Grid.Row="2" x:Name="FilterEntry" Text="{Binding FilterText}" Placeholder="Find an authority…" FontSize="12" />
             <Label Grid.Row="3" Text="{Binding SelectedDomainKey, StringFormat='Active: {0}', TargetNullValue='All authorities'}"
                    Style="{StaticResource DesktopCaption}" ToolTipProperties.Text="{Binding SelectedDomainKey}" />
-            <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                 <Label Text="DOMAINS" Style="{StaticResource DesktopCaption}" FontAttributes="Bold" />
                 <Button Grid.Column="1" x:Name="GroupModeButton" Text="Group by domain" Clicked="OnGroupModeClicked"
                         Style="{StaticResource DesktopButton}" ToolTipProperties.Text="Toggle grouping by registrable domain" />
+                <Button Grid.Column="2" Text="A–Z" Command="{Binding ToggleDomainOrderCommand}" Style="{StaticResource DesktopButton}"
+                        ToolTipProperties.Text="Toggle alphabetical and most recent authority order (flat view)">
+                    <Button.Triggers><DataTrigger TargetType="Button" Binding="{Binding DomainsByRecentActivity}" Value="True"><Setter Property="Text" Value="Recent" /></DataTrigger></Button.Triggers>
+                </Button>
             </Grid>
         </Grid>
-        <CollectionView Grid.Row="2" x:Name="DomainList" SelectionMode="Single"
+        <HorizontalStackLayout Grid.Row="2" Spacing="4">
+            <HorizontalStackLayout.Triggers><DataTrigger TargetType="HorizontalStackLayout" Binding="{Binding IsSidebarCollapsed}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></HorizontalStackLayout.Triggers>
+            <Button Text="Sequence" Command="{Binding UseSequenceCommand}" Style="{StaticResource DesktopButton}" />
+            <Button Text="Structure" Command="{Binding UseStructureCommand}" Style="{StaticResource DesktopButton}" />
+        </HorizontalStackLayout>
+        <CollectionView Grid.Row="3" x:Name="DomainList" AutomationId="TrafficDomains" SelectionMode="Single"
                         SelectionChanged="OnDomainSelectionChanged" ItemSizingStrategy="MeasureFirstItem"
                         ItemsUpdatingScrollMode="KeepScrollOffset">
-            <CollectionView.Triggers><DataTrigger TargetType="CollectionView" Binding="{Binding IsSidebarCollapsed}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></CollectionView.Triggers>
+            <CollectionView.Triggers>
+                <DataTrigger TargetType="CollectionView" Binding="{Binding IsSidebarCollapsed}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger>
+                <DataTrigger TargetType="CollectionView" Binding="{Binding ShowStructure}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger>
+            </CollectionView.Triggers>
             <CollectionView.GroupHeaderTemplate>
                 <DataTemplate x:DataType="controls:SidebarAuthorityGroup">
                     <Button Text="{Binding HeaderText}" Clicked="OnGroupHeaderClicked" HorizontalOptions="Start"
@@ -55,7 +68,29 @@
                 </DataTemplate>
             </CollectionView.ItemTemplate>
         </CollectionView>
-        <Label Grid.Row="2" x:Name="NoMatchingDomains" Text="No matching domains" Margin="4,8"
-               Style="{StaticResource DesktopCaption}" VerticalOptions="Start" InputTransparent="True" />
+        <Label Grid.Row="3" x:Name="NoMatchingDomains" Text="No matching domains" Margin="4,8"
+               Style="{StaticResource DesktopCaption}" VerticalOptions="Start" InputTransparent="True">
+            <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding ShowStructure}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></Label.Triggers>
+        </Label>
+        <Grid Grid.Row="3" IsVisible="{Binding ShowStructure}" RowDefinitions="Auto,*" RowSpacing="4">
+            <Grid.Triggers><DataTrigger TargetType="Grid" Binding="{Binding IsSidebarCollapsed}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></Grid.Triggers>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
+                <Button Text="Up" IsEnabled="{Binding CanGoUpStructure}" Command="{Binding GoUpStructureCommand}" Style="{StaticResource DesktopButton}" />
+                <Label Grid.Column="1" Text="{Binding StructureBreadcrumb}" Style="{StaticResource DesktopCaption}"
+                       ToolTipProperties.Text="{Binding StructureBreadcrumb}" />
+            </Grid>
+            <CollectionView Grid.Row="1" AutomationId="UrlStructure" ItemsSource="{Binding StructureNodes}"
+                            SelectionMode="None" ItemSizingStrategy="MeasureFirstItem">
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="services:UrlStructureNode">
+                        <Grid ColumnDefinitions="*,Auto" HeightRequest="30" ColumnSpacing="4">
+                            <Button Text="{Binding Label}" HorizontalOptions="Fill" Style="{StaticResource DesktopButton}"
+                                    ToolTipProperties.Text="{Binding Path}" CommandParameter="{Binding .}" Clicked="OnStructureNodeClicked" />
+                            <Label Grid.Column="1" Text="{Binding CountLabel}" Style="{StaticResource DesktopCaption}" />
+                        </Grid>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </Grid>
     </Grid>
 </ContentView>

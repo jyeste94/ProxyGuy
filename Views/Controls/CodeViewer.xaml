@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="ProxyGuy.Views.Controls.CodeViewer">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="3">
+        <ScrollView Orientation="Horizontal">
+            <HorizontalStackLayout Spacing="4">
+                <Label x:Name="SyntaxLabel" AutomationId="InspectorCodeSyntax" Text="Plain text"
+                       VerticalOptions="Center" Margin="4,0,5,0" Style="{StaticResource DesktopCaption}" />
+                <Button x:Name="WrapButton" Text="Wrap: on" Style="{DynamicResource GhostButtonStyle}" Clicked="ToggleWrap" />
+                <Button x:Name="ZoomOutButton" Text="A−" ToolTipProperties.Text="Zoom out" SemanticProperties.Description="Zoom out"
+                        Style="{DynamicResource GhostButtonStyle}" Clicked="ZoomOut" />
+                <Button x:Name="ZoomResetButton" Text="100%" ToolTipProperties.Text="Reset zoom" SemanticProperties.Description="Reset zoom"
+                        Style="{DynamicResource GhostButtonStyle}" Clicked="ResetZoom" />
+                <Button x:Name="ZoomInButton" Text="A+" ToolTipProperties.Text="Zoom in" SemanticProperties.Description="Zoom in"
+                        Style="{DynamicResource GhostButtonStyle}" Clicked="ZoomIn" />
+                <HorizontalStackLayout x:Name="FoldTools" Spacing="4" IsVisible="False">
+                    <Button Text="Toggle fold" ToolTipProperties.Text="Toggle the innermost fold at the caret"
+                            Style="{DynamicResource GhostButtonStyle}" Clicked="ToggleCaretFold" />
+                    <Button x:Name="ExpandButton" Text="Expand All" Style="{DynamicResource GhostButtonStyle}" Clicked="ExpandAll" />
+                    <Button x:Name="CollapseButton" Text="Collapse All" Style="{DynamicResource GhostButtonStyle}" Clicked="CollapseAll" />
+                </HorizontalStackLayout>
+                <Button x:Name="CopyButton" Text="Copy" IsEnabled="False"
+                        Style="{DynamicResource GhostButtonStyle}" Clicked="CopyClicked" />
+                <Button x:Name="CopyAllButton" Text="Copy All" IsEnabled="False"
+                        Style="{DynamicResource GhostButtonStyle}" Clicked="CopyAllClicked" />
+                <Button Text="Find" ToolTipProperties.Text="Find in viewer (Ctrl+F)" Style="{StaticResource DesktopButton}" Clicked="ToggleFind" />
+            </HorizontalStackLayout>
+        </ScrollView>
+        <ScrollView x:Name="FindBar" Grid.Row="1" Orientation="Horizontal" IsVisible="False">
+            <HorizontalStackLayout Spacing="4">
+                <Entry x:Name="FindEntry" Placeholder="Find in viewer" SemanticProperties.Description="Find in viewer (Ctrl+F)"
+                       WidthRequest="150" ReturnType="Search" TextChanged="QueryChanged" Completed="FindNext" />
+                <Button x:Name="PreviousMatchButton" Text="Previous" IsEnabled="False"
+                        ToolTipProperties.Text="Previous match (Shift+F3)" Style="{DynamicResource GhostButtonStyle}" Clicked="FindPrevious" />
+                <Button x:Name="NextMatchButton" Text="Next" IsEnabled="False"
+                        ToolTipProperties.Text="Next match (F3)" Style="{DynamicResource GhostButtonStyle}" Clicked="FindNext" />
+                <Button x:Name="HighlightButton" Text="Highlight: on" ToolTipProperties.Text="Highlight the first 128 matches on this page"
+                        Style="{DynamicResource GhostButtonStyle}" Clicked="ToggleHighlight" />
+                <Label x:Name="Feedback" Margin="5,0,0,0" VerticalOptions="Center" Style="{StaticResource DesktopCaption}" />
+            </HorizontalStackLayout>
+        </ScrollView>
+        <Grid x:Name="SurfaceHost" Grid.Row="2"
+              BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}" />
+        <ScrollView Grid.Row="3" Orientation="Horizontal">
+            <HorizontalStackLayout Spacing="4">
+                <HorizontalStackLayout x:Name="PageTools" Spacing="4" IsVisible="False">
+                    <Button x:Name="PreviousPageButton" Text="Previous page" Style="{DynamicResource GhostButtonStyle}" Clicked="PreviousPage" />
+                    <Label x:Name="PageLabel" VerticalOptions="Center" Style="{StaticResource DesktopCaption}" />
+                    <Button x:Name="NextPageButton" Text="Next page" Style="{DynamicResource GhostButtonStyle}" Clicked="NextPage" />
+                </HorizontalStackLayout>
+                <Label x:Name="LimitNotice" Margin="4,0" IsVisible="False" VerticalOptions="Center"
+                       Style="{StaticResource DesktopCaption}" />
+            </HorizontalStackLayout>
+        </ScrollView>
+    </Grid>
+</ContentView>

@@ -23,9 +23,16 @@ internal sealed class TrafficFilter
         private async ValueTask<bool?> ReadAsync(CapturedBody payload, CancellationToken stop)
         {
             if (!payload.HasBody) return false;
-            if (!payload.IsAvailable || !BodyStorage.IsText(payload)) return null;
-            try { return Body!(await BodyStorage.LoadTextAsync(payload, stop).ConfigureAwait(false)); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+            if (!payload.HasStoredBytes || !BodyStorage.IsText(payload)) return null;
+            try
+            {
+                var preview = await BodyStorage.LoadTextPreviewAsync(payload, stop).ConfigureAwait(false);
+                return Body!(preview.Text) ? true : preview.IsTruncated ? null : false;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
+            {
+                return null;
+            }
         }
     }
     private readonly string? _domain;
@@ -38,12 +45,14 @@ internal sealed class TrafficFilter
     private readonly long? _minSize;
     private readonly long? _maxSize;
     private readonly IReadOnlySet<string>? _excluded;
+    private readonly UrlScope? _structure;
 
     internal TrafficFilter(string? domain, string source, string? method, string? status, string query, bool regex,
-        string contentType, string timeRange, string minSize, string maxSize, IReadOnlySet<string>? excluded = null)
+        string contentType, string timeRange, string minSize, string maxSize, IReadOnlySet<string>? excluded = null, UrlScope? structure = null)
     {
         _domain = domain;
         _excluded = excluded;
+        _structure = structure;
         _source = source;
         _method = method;
         _status = status;
@@ -71,6 +80,7 @@ internal sealed class TrafficFilter
             _today && item.Time < now.ToLocalTime().Date.ToUniversalTime() ||
             _minSize.HasValue && item.ResponseSizeBytes < _minSize.Value ||
             _maxSize.HasValue && (item.ResponseSizeBytes < 0 || item.ResponseSizeBytes > _maxSize.Value)) return false;
+        if (_structure is { } scope && !scope.Matches(item)) return false;
         if (_excluded?.Contains(item.Domain) == true) return false;
 
         if (_source switch

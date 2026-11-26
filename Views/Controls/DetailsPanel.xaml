@@ -2,7 +2,11 @@
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:helpers="clr-namespace:ProxyGuy.Helpers"
+             xmlns:controls="clr-namespace:ProxyGuy.Views.Controls"
              x:Class="ProxyGuy.Views.Controls.DetailsPanel">
+    <ContentView.Resources>
+        <controls:InspectorViewerContentType x:Key="ViewerContentType" />
+    </ContentView.Resources>
     <Border Padding="0" StrokeThickness="0"
             BackgroundColor="{AppThemeBinding Light={StaticResource SurfaceLight}, Dark={StaticResource SurfaceDark}}">
         <Grid>
@@ -13,7 +17,7 @@
                    Style="{StaticResource DesktopCaption}" />
 
             <Grid IsVisible="{Binding HasSelection}" RowDefinitions="Auto,Auto,Auto,*">
-                <Grid ColumnDefinitions="Auto,*,Auto" Padding="12,8" ColumnSpacing="8"
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" Padding="8,4" ColumnSpacing="6"
                       BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}">
                     <Border Style="{DynamicResource StatusBadgeStyle}">
                         <Label Text="{Binding Current.Method}" FontAttributes="Bold" Style="{StaticResource DesktopText}" />
@@ -23,6 +27,10 @@
                     <Border Grid.Column="2" Style="{DynamicResource StatusBadgeStyle}">
                         <Label Text="{Binding StatusText}" Style="{StaticResource DesktopCaption}" />
                     </Border>
+                    <Button Grid.Column="3"
+                            Text="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.MessageFocusLabel}"
+                            Style="{StaticResource DesktopButton}" CommandParameter="{Binding Direction}"
+                            Command="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=BindingContext.ToggleMessageFocusCommand}" />
                 </Grid>
 
                 <ScrollView Grid.Row="1" Orientation="Horizontal" Padding="8,3"
@@ -148,6 +156,14 @@
                                 </DataTrigger>
                             </Button.Triggers>
                         </Button>
+                        <Button Text="Hex" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Hex">
+                            <Button.Triggers><DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Hex"><Setter Property="FontAttributes" Value="Bold" /></DataTrigger></Button.Triggers>
+                        </Button>
+                        <Button Text="Timing" IsVisible="{Binding IsResponse}" Style="{DynamicResource ModernTabStyle}"
+                                Command="{Binding ChooseSectionCommand}" CommandParameter="Timing">
+                            <Button.Triggers><DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Timing"><Setter Property="FontAttributes" Value="Bold" /></DataTrigger></Button.Triggers>
+                        </Button>
                     </HorizontalStackLayout>
                 </ScrollView>
 
@@ -204,27 +220,16 @@
                         </CollectionView>
                     </Grid>
 
-                    <Grid Grid.Row="1" IsVisible="{Binding ShowsCode}" RowDefinitions="Auto,*">
-                        <ScrollView Orientation="Horizontal" Padding="0,0,0,4">
-                            <HorizontalStackLayout Spacing="4">
-                                <Entry x:Name="FindEntry" Placeholder="Find in viewer" WidthRequest="150"
-                                       TextChanged="SearchChanged" Completed="FindNext" ReturnType="Search" />
-                                <Button Text="Previous" Style="{DynamicResource GhostButtonStyle}" Clicked="FindPrevious" />
-                                <Button Text="Next" Style="{DynamicResource GhostButtonStyle}" Clicked="FindNext" />
-                                <Button x:Name="CopyButton" Text="Copy text" Style="{DynamicResource GhostButtonStyle}"
-                                        IsEnabled="False" Clicked="CopyViewerText" />
-                                <Button x:Name="WrapButton" Text="Wrap: on" Style="{DynamicResource GhostButtonStyle}"
-                                        IsVisible="False" Clicked="ToggleWrap" />
-                                <Label x:Name="ViewerFeedback" VerticalOptions="Center"
-                                       Style="{DynamicResource CaptionLabelStyle}" />
-                            </HorizontalStackLayout>
-                        </ScrollView>
-                        <Editor x:Name="CodeEditor" AutomationId="InspectorCode" Grid.Row="1" Text="{Binding CodeText, Mode=OneWay}"
-                                IsReadOnly="True" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
-                                Style="{DynamicResource CodeEditorStyle}"
-                                SemanticProperties.Description="Read-only traffic preview"
-                                TextChanged="ViewerTextChanged" HandlerChanged="ViewerHandlerChanged" />
-                    </Grid>
+                    <controls:CodeViewer Grid.Row="1" IsVisible="{Binding ShowsCode}"
+                                         Text="{Binding CodeText, Mode=OneWay}" SurfaceAutomationId="InspectorCode">
+                        <controls:CodeViewer.ContentType>
+                            <MultiBinding Converter="{StaticResource ViewerContentType}">
+                                <Binding Path="Section" />
+                                <Binding Path="Direction" />
+                                <Binding Path="Current" />
+                            </MultiBinding>
+                        </controls:CodeViewer.ContentType>
+                    </controls:CodeViewer>
                 </Grid>
             </Grid>
         </Grid>

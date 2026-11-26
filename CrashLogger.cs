@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Microsoft.Maui.Storage;
+using ProxyGuy.Services;
 
 namespace ProxyGuy;
 
@@ -23,7 +23,7 @@ public static class CrashLogger
         {
             lock (Gate)
             {
-                var path = Path.Combine(FileSystem.AppDataDirectory, "crash_log.txt");
+                var path = Path.Combine(AppProfile.DataDirectory, "crash_log.txt");
                 File.AppendAllText(path, $"[{DateTime.UtcNow:O}] {message}\n");
             }
         }

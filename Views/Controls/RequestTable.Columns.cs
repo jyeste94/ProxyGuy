@@ -36,6 +36,7 @@ public partial class RequestTable
     private const int MinimumFlexWidth = 136;
     private readonly ConditionalWeakTable<Grid, RowLayout> _cellLayouts = new();
     private readonly HashSet<Grid> _visibleRows = [];
+    internal int RealizedRowCount => _visibleRows.Count;
     private List<TrafficColumnPreference> _layout = DefaultLayout();
     private Dictionary<string, View>? _headingCells;
     private bool _columnsLoaded;

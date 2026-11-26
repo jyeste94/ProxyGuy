@@ -163,7 +163,7 @@ public partial class MainViewModel
     private static async Task SaveStagedExportAsync(string fileName, Func<Stream, CancellationToken, Task> write,
         CancellationToken cancellationToken)
     {
-        var path = Path.Combine(FileSystem.CacheDirectory, $"ProxyGuy-export-{Guid.NewGuid():N}.tmp");
+        var path = Path.Combine(Services.AppProfile.CacheDirectory, $"ProxyGuy-export-{Guid.NewGuid():N}.tmp");
         await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
             bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
         await Task.Run(() => write(stream, cancellationToken), cancellationToken);

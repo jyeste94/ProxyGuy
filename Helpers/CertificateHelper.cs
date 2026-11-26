@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.Maui.Storage;
 using Titanium.Web.Proxy.Helpers;
 using Titanium.Web.Proxy.Network;
+using ProxyGuy.Services;
 #if WINDOWS
 using Windows.Security.Cryptography;
 using Windows.Security.Cryptography.DataProtection;
@@ -37,7 +38,7 @@ public static class CertificateHelper
             if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacCatalyst())
                 throw new PlatformNotSupportedException("No platform-backed certificate storage is available.");
 
-            var directory = FileSystem.AppDataDirectory;
+            var directory = AppProfile.DataDirectory;
             Directory.CreateDirectory(directory);
             // Keep selection, migration and publication ordered across app instances.
             using var fileLock = File.Open(Path.Combine(directory, ".rootCert.lock"),
@@ -45,7 +46,7 @@ public static class CertificateHelper
 
             var path = Path.Combine(directory, ProtectedFileName);
             var legacyPath = Path.Combine(directory, LegacyFileName);
-            var titaniumPath = GetTitaniumLegacyPath();
+            var titaniumPath = AppProfile.IsIsolated ? null : GetTitaniumLegacyPath();
             if (string.Equals(legacyPath, titaniumPath, OperatingSystem.IsWindows()
                     ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 titaniumPath = null;
@@ -89,9 +90,9 @@ public static class CertificateHelper
             manager.RootCertificateIssuerName = RootName;
             manager.RootCertificateName = RootName;
             cache.SigningRoot = root;
-            // .NET on Mac Catalyst rejects Titanium's hard-coded Exportable flag.
-            // Supply compatible leaves through the cache hook without storing them.
-            manager.SaveFakeCertificates = OperatingSystem.IsMacCatalyst();
+            // Titanium's default leaf maker exports the signing key and imports a PKCS#12.
+            // Use the memory-only hook for native .NET signing and explicit DNS/IP SANs.
+            manager.SaveFakeCertificates = true; // The injected cache never persists leaves.
             manager.RootCertificate = root;
             Volatile.Write(ref _publicCertificate, root.RawData);
             root = null; // The engine owns the signing certificate.
@@ -129,6 +130,8 @@ public static class CertificateHelper
 
     internal static async Task SetWindowsTrustAsync(string approvedFingerprint, bool trust)
     {
+        if (AppProfile.IsIsolated)
+            throw new InvalidOperationException("System certificate trust is unavailable in a validation build.");
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Utiliza el almacén de confianza del sistema.");
 
@@ -459,7 +462,15 @@ public static class CertificateHelper
             var end = start.AddDays(7);
             using var leaf = request.Create(root, start < issuerStart ? issuerStart : start,
                 end > issuerEnd ? issuerEnd : end, RandomNumberGenerator.GetBytes(16));
-            return leaf.CopyWithPrivateKey(key);
+            using var signed = leaf.CopyWithPrivateKey(key);
+            if (!OperatingSystem.IsWindows()) return new X509Certificate2(signed);
+
+            // Schannel cannot acquire server credentials from an ephemeral RSA key handle.
+            // DefaultKeySet creates a temporary user-key container; do not request PersistKeySet.
+            var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            var pfx = signed.Export(X509ContentType.Pkcs12, password);
+            try { return new X509Certificate2(pfx, password, X509KeyStorageFlags.UserKeySet); }
+            finally { CryptographicOperations.ZeroMemory(pfx); }
         }
     }
 }

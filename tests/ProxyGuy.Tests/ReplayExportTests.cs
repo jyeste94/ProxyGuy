@@ -51,8 +51,12 @@ public sealed class ReplayExportTests
     {
         var pending = Request(default) with { RequestHeaders = [new("Content-Length", "10")] };
         var omitted = Request(new CapturedBody { State = BodyState.QuotaExceeded, DeclaredBytes = 10 });
+        var truncated = Request(Body([1, 2], "application/octet-stream") with
+        {
+            State = BodyState.Truncated, DeclaredBytes = 10
+        });
 
-        foreach (var info in new[] { pending, omitted })
+        foreach (var info in new[] { pending, omitted, truncated })
         {
             var curlError = await Assert.ThrowsAsync<InvalidOperationException>(() => CurlHelper.GenerateCurlAsync(info));
             Assert.Contains("incomplete data", curlError.Message);
@@ -66,11 +70,26 @@ public sealed class ReplayExportTests
     [InlineData("application/octet-stream", 255)]
     [InlineData("text/plain", 255)]
     [InlineData("text/plain", 0)]
-    public async Task RejectsBodiesThatCannotRoundTripAsReplayText(string mimeType, int value)
+    public async Task CurlPreservesBinaryReplayWhilePostmanRefusesUnrepresentableText(string mimeType, int value)
     {
         var info = Request(Body([(byte)value], mimeType));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => CurlHelper.GenerateCurlAsync(info));
-        Assert.Contains("represented faithfully", error.Message);
+        var curl = await CurlHelper.GenerateCurlAsync(info);
+        Assert.Contains($"'{Convert.ToBase64String([(byte)value])}'", curl);
+        Assert.Contains(" | base64 -d | ", curl);
+        Assert.Contains("--data-binary @-", curl);
+        using var output = new MemoryStream();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => PostmanHelper.WriteAsync(output, [info]));
+        Assert.Contains("cannot be replayed", error.Message);
+    }
+
+    [Fact]
+    public async Task EncodedReplayKeepsContentEncodingAndTheOriginalBinaryPayload()
+    {
+        byte[] wire = [0x1f, 0x8b, 0x08, 0x00];
+        var info = Request(Body(wire, "text/plain") with { ContentEncoding = "gzip" });
+        var curl = await CurlHelper.GenerateCurlAsync(info);
+        Assert.Contains($"'{Convert.ToBase64String(wire)}'", curl);
+        Assert.Contains("--header 'Content-Encoding: gzip'", curl);
     }
 
     private static RequestInfo Request(CapturedBody body)

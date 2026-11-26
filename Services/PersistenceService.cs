@@ -22,7 +22,7 @@ public static class PersistenceService
     private const int Version = 1;
     private static readonly SemaphoreSlim SaveGate = new(1);
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-    private static string SettingsPath => Path.Combine(FileSystem.AppDataDirectory, "settings.json");
+    private static string SettingsPath => Path.Combine(AppProfile.DataDirectory, "settings.json");
     private static bool _canSave;
 
     public static async Task SaveAsync()

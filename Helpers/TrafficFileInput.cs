@@ -26,15 +26,15 @@ internal sealed class TrafficFileInput(BodyStorage storage, long generation, Fun
         cancellationToken.ThrowIfCancellationRequested();
         if (bytes != null)
         {
-            if (bytes.Length > BodyStorage.CaptureLimit || bytes.Length > _remainingBodyBytes)
+            if (bytes.Length > BodyCaptureOptions.WireSafetyLimit || bytes.Length > _remainingBodyBytes)
             {
                 body = body with { State = BodyState.QuotaExceeded };
             }
             else
             {
                 body = await storage.SaveAsync(generation, sequence, response, body, bytes, cancellationToken).ConfigureAwait(false);
-                if (body.Path != null) _files.Add(body);
-                if (body.IsAvailable) _remainingBodyBytes -= bytes.Length;
+                if (body.Path != null || body.InlineReserved) _files.Add(body);
+                if (body.HasStoredBytes) _remainingBodyBytes -= bytes.Length;
                 cancellationToken.ThrowIfCancellationRequested();
             }
         }

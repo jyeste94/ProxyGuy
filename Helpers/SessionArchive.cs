@@ -57,7 +57,7 @@ internal static class SessionArchive
                 writer.Reset(metadata);
 
                 if (requestStream != null || responseStream != null)
-                    copyBuffer ??= ArrayPool<byte>.Shared.Rent(BodyStorage.CaptureLimit);
+                    copyBuffer ??= ArrayPool<byte>.Shared.Rent(64 * 1024);
                 await WriteBodyAsync(destination, requestBody, copyBuffer, cancellationToken).ConfigureAwait(false);
                 await WriteBodyAsync(destination, responseBody, copyBuffer, cancellationToken).ConfigureAwait(false);
             }
@@ -116,9 +116,13 @@ internal static class SessionArchive
 
     private static BodyForWrite OpenBody(CapturedBody body, ref long remainingBodyBytes)
     {
-        var metadata = new BodyMetadata(body.State, body.DeclaredBytes, null, body.ContentType, body.ContentEncoding);
-        if (!body.IsAvailable) return new(metadata);
-        if (body.StoredBytes is not (>= 0 and <= BodyStorage.CaptureLimit))
+        var metadata = new BodyMetadata(body.State == BodyState.Loading ? BodyState.ReadError : body.State,
+            body.DeclaredBytes, null, body.ContentType, body.ContentEncoding)
+        {
+            ObservedBytes = body.ObservedBytes, DecodedLimit = body.DecodedLimit
+        };
+        if (!body.HasStoredBytes) return new(metadata);
+        if (body.StoredBytes is not (>= 0 and <= BodyCaptureOptions.WireSafetyLimit))
             return new(metadata with { State = BodyState.Omitted });
         var length = body.StoredBytes.Value;
         if (length > remainingBodyBytes)
@@ -153,9 +157,14 @@ internal static class SessionArchive
     {
         if (body.Stream != null && body.Metadata.StoredBytes is > 0)
         {
-            var bytes = copyBuffer.AsMemory(0, body.Metadata.StoredBytes.Value);
-            await body.Stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-            await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+            var remaining = body.Metadata.StoredBytes.Value;
+            while (remaining > 0)
+            {
+                var bytes = copyBuffer.AsMemory(0, Math.Min(copyBuffer!.Length, remaining));
+                await body.Stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+                await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                remaining -= bytes.Length;
+            }
         }
         else if (!body.Inline.IsEmpty)
         {
@@ -179,15 +188,26 @@ internal static class SessionArchive
     internal readonly record struct BodyMetadata(BodyState State, long? DeclaredBytes, int? StoredBytes,
         string? ContentType, string? ContentEncoding)
     {
-        internal bool Unavailable => State is not (BodyState.Available or BodyState.None);
+        public long? ObservedBytes { get; init; }
+        public int? DecodedLimit { get; init; }
+        internal bool Unavailable => State is not (BodyState.Available or BodyState.Empty or BodyState.None);
 
         internal CapturedBody Describe() => new()
         {
-            State = State, DeclaredBytes = DeclaredBytes, ContentType = ContentType, ContentEncoding = ContentEncoding
+            State = State, DeclaredBytes = DeclaredBytes, ContentType = ContentType, ContentEncoding = ContentEncoding,
+            ObservedBytes = ObservedBytes, DecodedLimit = DecodedLimit
         };
 
-        internal bool IsValid => Enum.IsDefined(State) && DeclaredBytes is not < 0 &&
-            (State == BodyState.Available ? StoredBytes is >= 0 and <= BodyStorage.CaptureLimit : StoredBytes == null);
+        internal bool IsValid => Enum.IsDefined(State) && DeclaredBytes is not < 0 && ObservedBytes is not < 0 &&
+            (DecodedLimit == null || (DecodedLimit is > 0 and <= BodyCaptureOptions.DecodedSafetyLimit)) &&
+            (State switch
+            {
+                BodyState.Available => StoredBytes is >= 0 and <= BodyCaptureOptions.WireSafetyLimit,
+                BodyState.Truncated => StoredBytes is > 0 and <= BodyCaptureOptions.WireSafetyLimit,
+                BodyState.Empty => StoredBytes == 0,
+                BodyState.Loading => false,
+                _ => StoredBytes == null
+            });
     }
 
     internal readonly record struct Row

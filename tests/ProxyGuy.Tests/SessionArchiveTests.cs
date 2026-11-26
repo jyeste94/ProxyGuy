@@ -13,6 +13,7 @@ public sealed class SessionArchiveTests
     public async Task NativeArchiveRoundTripsRowsAndRawBodiesWithoutOriginalReferences()
     {
         await using var fixture = new BodyFixture();
+        fixture.Storage.SetMemoryQuota(0);
         byte[] requestBytes = [0, 1, 255];
         var responseBytes = new byte[10_000];
         responseBytes[0] = 0x1F;
@@ -99,6 +100,7 @@ public sealed class SessionArchiveTests
     public async Task MalformedArchiveReleasesStagedFilesWithoutChangingExistingTraffic()
     {
         await using var fixture = new BodyFixture();
+        fixture.Storage.SetMemoryQuota(0);
         var session = new TrafficSession(fixture.Storage);
         var current = Row() with { Sequence = session.AllocateSequence(), Generation = session.Generation };
         Assert.True(session.Publish(current));

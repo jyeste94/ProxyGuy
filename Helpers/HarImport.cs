@@ -129,7 +129,7 @@ internal static class HarImport
     private static byte[]? DecodeBase64(string text, out BodyState state)
     {
         state = BodyState.QuotaExceeded;
-        if (text.Length > (BodyStorage.CaptureLimit + 2) / 3 * 4) return null;
+        if (text.Length > (BodyCaptureOptions.WireSafetyLimit + 2) / 3 * 4) return null;
         var length = 0;
         var padding = 0;
         foreach (var character in text)
@@ -141,7 +141,7 @@ internal static class HarImport
         state = BodyState.ReadError;
         if (length % 4 != 0 || padding > 2 || (padding > 0 && length < 4)) return null;
         var bytesLength = length / 4 * 3 - padding;
-        if (bytesLength > BodyStorage.CaptureLimit)
+        if (bytesLength > BodyCaptureOptions.WireSafetyLimit)
         {
             state = BodyState.QuotaExceeded;
             return null;
@@ -160,7 +160,7 @@ internal static class HarImport
                     ? Encoding.GetEncoding(charset, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)
                     : StrictUtf8;
             var length = encoding.GetByteCount(text);
-            if (length > BodyStorage.CaptureLimit)
+            if (length > BodyCaptureOptions.WireSafetyLimit)
             {
                 state = BodyState.QuotaExceeded;
                 return null;

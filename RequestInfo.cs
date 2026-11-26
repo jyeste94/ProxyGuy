@@ -10,6 +10,7 @@ public sealed record RequestInfo
     public required long Generation { get; init; }
     public int Revision { get; init; }
     public required DateTime Time { get; init; }
+    internal long CapturedTimestamp { get; init; }
     public required string Method { get; init; }
     public required string Url { get; init; }
     public TrafficAuthority Authority { get; init; }
@@ -31,6 +32,8 @@ public sealed record RequestInfo
     public ImmutableArray<KeyValuePair<string, string>> ResponseHeaders { get; init; } = [];
     public CapturedBody RequestPayload { get; init; }
     public CapturedBody ResponsePayload { get; init; }
-    public long RequestSizeBytes => RequestPayload.DeclaredBytes ?? RequestPayload.StoredBytes ?? -1;
-    public long ResponseSizeBytes => ResponsePayload.DeclaredBytes ?? ResponsePayload.StoredBytes ?? -1;
+    public long RequestSizeBytes => RequestPayload.ObservedBytes ?? RequestPayload.DeclaredBytes ??
+        (RequestPayload.IsAvailable ? RequestPayload.StoredBytes : null) ?? -1;
+    public long ResponseSizeBytes => ResponsePayload.ObservedBytes ?? ResponsePayload.DeclaredBytes ??
+        (ResponsePayload.IsAvailable ? ResponsePayload.StoredBytes : null) ?? -1;
 }

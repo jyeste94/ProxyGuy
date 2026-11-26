@@ -24,17 +24,22 @@ public partial class RequestComposerViewModel : ObservableObject
     {
         "Host", "Content-Length", "Connection", "Proxy-Connection", "Keep-Alive", "Transfer-Encoding",
         "TE", "Trailer", "Upgrade", "HTTP2-Settings", "Proxy-Authenticate", "Proxy-Authorization",
-        "Accept-Encoding", "Content-Encoding", "Content-MD5", "Content-Digest", "Digest", "Repr-Digest"
+        "Accept-Encoding"
+    };
+    private static readonly HashSet<string> OriginalBodyHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Content-Encoding", "Content-MD5", "Content-Digest", "Digest", "Repr-Digest"
     };
     private static readonly HashSet<string> ContentHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Allow", "Content-Disposition", "Content-Language", "Content-Location", "Content-Range",
-        "Content-Type", "Expires", "Last-Modified"
+        "Content-Type", "Expires", "Last-Modified", "Content-Encoding", "Content-MD5", "Content-Digest"
     };
     private static readonly ObservableCollection<string> RecentSends = new();
     private static readonly ReadOnlyObservableCollection<string> ReadOnlyRecentSends = new(RecentSends);
     private readonly int? _proxyPort;
     private CancellationTokenSource? _sendCancellation;
+    private RequestInfo? _originalRequest;
 
     public RequestComposerViewModel(int? proxyPort = null)
     {
@@ -93,6 +98,13 @@ public partial class RequestComposerViewModel : ObservableObject
 
     partial void OnBodyChanged(string value)
     {
+        if (_originalRequest != null)
+        {
+            _originalRequest = null;
+            for (var i = Headers.Count - 1; i >= 0; i--)
+                if (OriginalBodyHeaders.Contains(CleanHeaderName(Headers[i]))) Headers.RemoveAt(i);
+            BodyWarning = "Se enviará el cuerpo de texto editado, no los bytes originales.";
+        }
         if (!string.IsNullOrEmpty(value))
             IncludeBody = true;
     }
@@ -103,33 +115,36 @@ public partial class RequestComposerViewModel : ObservableObject
         var text = "";
         var warning = "";
         var includeBody = false;
+        RequestInfo? originalRequest = null;
 
-        if (payload.HasBody)
+        try
         {
-            if (!payload.IsAvailable)
-                warning = $"No se puede reutilizar el cuerpo original: {payload.StateText}.";
-            else if (!BodyStorage.IsText(payload) ||
-                     (payload.ContentEncoding is { Length: > 0 } encoding &&
-                      !encoding.Equals("identity", StringComparison.OrdinalIgnoreCase)))
-                warning = "El cuerpo original es binario o está codificado y no se reutilizará.";
-            else
+            cancellationToken.ThrowIfCancellationRequested();
+            await using var source = RequestReplay.OpenCompleteBody(info);
+            if (source != null)
             {
-                try
+                includeBody = true;
+                originalRequest = info;
+                if (BodyStorage.IsText(payload))
                 {
-                    text = await BodyStorage.LoadTextAsync(payload, cancellationToken);
-                    if (text.Contains('\uFFFD') || HasBinaryControls(text))
+                    try
                     {
-                        text = "";
-                        warning = "El cuerpo original no se pudo interpretar como texto y no se reutilizará.";
+                        var preview = await BodyStorage.LoadTextPreviewAsync(payload, cancellationToken);
+                        if (!preview.IsTruncated && !preview.Text.Contains('\uFFFD') && !HasBinaryControls(preview.Text))
+                            text = preview.Text;
                     }
-                    else
-                        includeBody = true;
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
+                    {
+                        // The editor can be unavailable while its retained original is still replayable.
+                    }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    warning = "El cuerpo original ya no está disponible y no se reutilizará.";
-                }
+                if (text.Length == 0 && payload.StoredBytes > 0)
+                    warning = "La vista de texto no está disponible. Se reutilizarán los bytes originales sin cambios.";
             }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            warning = "No se puede reutilizar el cuerpo original. Revise el borrador antes de enviarlo.";
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -140,11 +155,14 @@ public partial class RequestComposerViewModel : ObservableObject
         if (includeBody && !string.IsNullOrWhiteSpace(payload.ContentType) && !HasHeader(headers, "Content-Type"))
             headers.Add(new HeaderEntry { Key = "Content-Type", Value = payload.ContentType });
 
-        var removed = RemoveManagedHeaders(headers);
+        if (includeBody && payload.ContentEncoding is { Length: > 0 } encoding && !HasHeader(headers, "Content-Encoding"))
+            headers.Add(new HeaderEntry { Key = "Content-Encoding", Value = encoding });
+        var removed = RemoveManagedHeaders(headers, keepOriginalBody: includeBody);
         if (payload.HasBody && !includeBody)
             removed += headers.RemoveAll(header => ContentHeaders.Contains(header.Key));
 
         LoadDraft(info.Url, info.Method, text, includeBody, headers, warning, removed);
+        _originalRequest = originalRequest;
     }
 
     [RelayCommand]
@@ -183,6 +201,7 @@ public partial class RequestComposerViewModel : ObservableObject
     private void LoadDraft(string target, string verb, string text, bool hasBody, List<HeaderEntry> headers,
         string warning, int removed)
     {
+        _originalRequest = null;
         Url = target;
         if (!MethodOptions.Contains(verb))
             MethodOptions.Add(verb);
@@ -299,7 +318,16 @@ public partial class RequestComposerViewModel : ObservableObject
     private int ApplyDraft(HttpRequestMessage request)
     {
         var connectionHeaders = GetConnectionHeaders(Headers);
-        if (IncludeBody)
+        var original = IncludeBody ? _originalRequest : null;
+        if (original != null)
+        {
+            try
+            {
+                request.Content = new StreamContent(RequestReplay.OpenCompleteBody(original)!);
+            }
+            catch (InvalidOperationException ex) { throw new DraftException(ex.Message); }
+        }
+        else if (IncludeBody)
         {
             string? charset = null;
             if (connectionHeaders?.Contains("Content-Type") != true)
@@ -329,7 +357,7 @@ public partial class RequestComposerViewModel : ObservableObject
         foreach (var header in Headers)
         {
             var name = CleanHeaderName(header);
-            if (IsManagedHeader(name, connectionHeaders))
+            if (IsManagedHeader(name, connectionHeaders, keepOriginalBody: original != null))
             {
                 removed++;
                 continue;
@@ -359,7 +387,15 @@ public partial class RequestComposerViewModel : ObservableObject
             }
         }
 
-        if (IncludeBody && request.Content!.Headers.ContentType is null)
+        if (original is not null)
+        {
+            var encoding = original.RequestPayload.ContentEncoding ?? "";
+            var expected = encoding.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (!request.Content!.Headers.ContentEncoding.SequenceEqual(expected, StringComparer.OrdinalIgnoreCase))
+                throw new DraftException("La cabecera Content-Encoding ya no coincide con los bytes originales. Edite el cuerpo antes de enviarlos.");
+        }
+
+        if (IncludeBody && original == null && request.Content!.Headers.ContentType is null)
             request.Content.Headers.ContentType = new MediaTypeHeaderValue(LooksLikeJson(Body ?? "") ? "application/json" : "text/plain") { CharSet = "utf-8" };
 
         return removed;
@@ -453,10 +489,10 @@ public partial class RequestComposerViewModel : ObservableObject
             static (chars, state) => state.decoder.GetChars(state.bytes.AsSpan(state.offset, state.count), chars, flush: false));
     }
 
-    private static int RemoveManagedHeaders(List<HeaderEntry> headers)
+    private static int RemoveManagedHeaders(List<HeaderEntry> headers, bool keepOriginalBody = false)
     {
         var connectionHeaders = GetConnectionHeaders(headers);
-        return headers.RemoveAll(header => IsManagedHeader(CleanHeaderName(header), connectionHeaders));
+        return headers.RemoveAll(header => IsManagedHeader(CleanHeaderName(header), connectionHeaders, keepOriginalBody));
     }
 
     private static HashSet<string>? GetConnectionHeaders(IEnumerable<HeaderEntry> headers)
@@ -477,8 +513,9 @@ public partial class RequestComposerViewModel : ObservableObject
         return names;
     }
 
-    private static bool IsManagedHeader(string name, HashSet<string>? connectionHeaders) =>
-        ManagedHeaders.Contains(name) || connectionHeaders?.Contains(name) == true;
+    private static bool IsManagedHeader(string name, HashSet<string>? connectionHeaders, bool keepOriginalBody) =>
+        ManagedHeaders.Contains(name) || connectionHeaders?.Contains(name) == true ||
+        (!keepOriginalBody && OriginalBodyHeaders.Contains(name));
 
     private static string CleanHeaderName(HeaderEntry header) =>
         (header.Key ?? "").Trim(' ', '\t');

@@ -63,7 +63,8 @@
             <Button Grid.Column="7" Text="★" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="Pin" />
         </Grid>
         </ScrollView>
-        <CollectionView Grid.Row="5" x:Name="RequestsCollection" ItemsSource="{Binding VisibleRequests}" SelectionMode="Multiple"
+        <CollectionView Grid.Row="5" x:Name="RequestsCollection" AutomationId="TrafficRequests"
+                        ItemsSource="{Binding VisibleRequests}" SelectionMode="Multiple"
                         SelectionChanged="OnSelectionChanged" Scrolled="OnScrolled" ItemSizingStrategy="MeasureFirstItem"
                         ItemsUpdatingScrollMode="KeepScrollOffset">
             <CollectionView.EmptyView>

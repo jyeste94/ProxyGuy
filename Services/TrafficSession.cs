@@ -41,12 +41,29 @@ public sealed class TrafficSession
         public RequestInfo Info = info;
         public LinkedListNode<long>? Node = node;
         public long EstimatedBytes = estimatedBytes;
+        public CancellationTokenSource? CaptureLifetime;
     }
 
     internal bool Recording { get { lock (_gate) return _recording; } set { lock (_gate) _recording = value; } }
-    internal long Generation { get { lock (_gate) return _generation; } }
+    internal long Generation => Volatile.Read(ref _generation);
 
     internal long AllocateSequence() => Interlocked.Increment(ref _sequence);
+
+    internal CancellationToken CaptureLifetime(long generation, long sequence)
+    {
+        lock (_gate)
+        {
+            return generation == _generation && _entries.TryGetValue(sequence, out var entry) && entry.Info.IsActive
+                ? (entry.CaptureLifetime ??= new()).Token : new CancellationToken(canceled: true);
+        }
+    }
+
+    // Cancel marks the token immediately, but recycling a staged body never runs under the session lock.
+    private static async Task CancelCaptureAsync(CancellationTokenSource source)
+    {
+        await source.CancelAsync().ConfigureAwait(false);
+        source.Dispose();
+    }
 
     // Imported records have globally allocated IDs and independent body references.
     internal int Replace(IReadOnlyList<RequestInfo> records, CancellationToken stop = default)
@@ -108,6 +125,11 @@ public sealed class TrafficSession
                 _estimatedBytes += updatedBytes - entry.EstimatedBytes;
                 entry.EstimatedBytes = updatedBytes;
                 ChangeDomain(info, previous);
+                if (!info.IsActive && entry.CaptureLifetime is { } source)
+                {
+                    entry.CaptureLifetime = null;
+                    _ = CancelCaptureAsync(source);
+                }
             }
             else
             {
@@ -189,7 +211,19 @@ public sealed class TrafficSession
             {
                 if (!entry.Info.IsActive) continue;
                 var previous = entry.Info;
-                var info = previous with { Revision = previous.Revision + 1, Status = "Cancelled", IsActive = false };
+                var info = previous with
+                {
+                    Revision = previous.Revision + 1, Status = "Cancelled", IsActive = false,
+                    RequestPayload = previous.RequestPayload.State == BodyState.Loading
+                        ? previous.RequestPayload with { State = BodyState.ReadError } : previous.RequestPayload,
+                    ResponsePayload = previous.ResponsePayload.State == BodyState.Loading
+                        ? previous.ResponsePayload with { State = BodyState.ReadError } : previous.ResponsePayload
+                };
+                if (entry.CaptureLifetime is { } source)
+                {
+                    entry.CaptureLifetime = null;
+                    _ = CancelCaptureAsync(source);
+                }
                 entry.Info = info;
                 ChangeDomain(info, previous);
                 if (!_reset) _changed.Add(info.Sequence);
@@ -202,8 +236,12 @@ public sealed class TrafficSession
     {
         lock (_gate)
         {
-            _generation++;
-            foreach (var entry in _entries.Values) ReleaseBodies(entry.Info);
+            Interlocked.Increment(ref _generation);
+            foreach (var entry in _entries.Values)
+            {
+                if (entry.CaptureLifetime is { } source) _ = CancelCaptureAsync(source);
+                ReleaseBodies(entry.Info);
+            }
             _entries.Clear();
             _evictable.Clear();
             _domains.Clear();
@@ -276,6 +314,7 @@ public sealed class TrafficSession
     private void RemoveCore(long id)
     {
         if (!_entries.Remove(id, out var entry)) return;
+        if (entry.CaptureLifetime is { } source) _ = CancelCaptureAsync(source);
         if (entry.Node is { } node) _evictable.Remove(node);
         else _pinned--;
         _estimatedBytes -= entry.EstimatedBytes;

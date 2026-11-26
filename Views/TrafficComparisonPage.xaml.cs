@@ -202,19 +202,23 @@ public partial class TrafficComparisonPage : ContentPage
         if (!body.HasBody)
             return !response && request.IsActive && body == default ? new(null, "Request body capture is pending.") : new("", "No body.");
         if (!body.IsAvailable) return new(null, body.StateText);
-        if (body.StoredBytes > BodyStorage.CaptureLimit) return new(null, "Body exceeds the 512 KiB comparison limit.");
+        if (body.StoredBytes == 0) return new("", "Captured body is empty.");
+        if (body.StoredBytes > 512 * 1024) return new(null, "Body exceeds the 512 KiB comparison limit.");
         if (!BodyStorage.IsText(body)) return new(null, "Binary body cannot be compared as text.");
         try
         {
             if (body.StoredBytes is not int stored ||
                 (body.InlineBytes?.Length ?? (body.Path is { } path ? new FileInfo(path).Length : -1)) != stored)
                 return new(null, "The complete captured body is no longer available.");
-            var text = await BodyStorage.LoadTextAsync(body, token).ConfigureAwait(false);
-            if (text.Length > MaxTextLength) return new(null, "Decoded text exceeds the comparison limit.");
+            var preview = await BodyStorage.LoadTextPreviewAsync(body, token).ConfigureAwait(false);
+            if (preview.IsTruncated || preview.Text.Length > MaxTextLength)
+                return new(null, "Decoded text exceeds the comparison limit.");
+            var text = preview.Text;
             if (text.Contains('\0')) return new(null, "Binary body cannot be compared as text.");
             return new(text, text.Length == 0 ? "Captured body is empty." : null);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (NotSupportedException ex) { return new(null, ex.Message); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             return new(null, "The complete captured body is no longer available.");
         }

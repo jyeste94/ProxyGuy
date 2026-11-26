@@ -52,7 +52,8 @@ public partial class MainViewModel
         }
         catch (InvalidOperationException ex) { Notice = ex.Message; }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { return; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (NotSupportedException ex) { Notice = ex.Message; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             Notice = "The captured body is no longer available.";
             CrashLogger.Log("Message clipboard", ex);

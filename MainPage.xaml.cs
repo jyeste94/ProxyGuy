@@ -32,6 +32,7 @@ public partial class MainPage : ContentPage
         viewModel.JumpRequested += TableControl.Jump;
         viewModel.RequestsAppended += () => TableControl.Jump(true);
         viewModel.RestoreSelectionRequested += TableControl.RestoreSelection;
+        viewModel.RealizedRows = () => TableControl.RealizedRowCount;
 #if WINDOWS
         TrackMouseSplitter(SidebarDivider, () => UiPreferences.Current.SidebarWidth, ApplySidebarDrag);
         TrackMouseSplitter(BottomDivider, () => UiPreferences.Current.InspectorRatio, ApplyInspectorDrag);
@@ -73,7 +74,8 @@ public partial class MainPage : ContentPage
 
     private void OnWorkspaceChanged(object? sender, PropertyChangedEventArgs eventArgs)
     {
-        if (eventArgs.PropertyName is nameof(MainViewModel.InspectorLayout) or nameof(MainViewModel.InspectorMode) or nameof(MainViewModel.IsSidebarCollapsed))
+        if (eventArgs.PropertyName is nameof(MainViewModel.InspectorLayout) or nameof(MainViewModel.InspectorMode) or
+            nameof(MainViewModel.IsSidebarCollapsed) or nameof(MainViewModel.FocusedMessage))
             LayoutWorkspace();
     }
 
@@ -82,7 +84,8 @@ public partial class MainPage : ContentPage
         var preferences = UiPreferences.Current;
         SidebarColumn.Width = ViewModel.IsSidebarCollapsed ? new GridLength(40) : new GridLength(Math.Clamp(preferences.SidebarWidth, 176, 440));
         SidebarDivider.IsVisible = !ViewModel.IsSidebarCollapsed;
-        var layout = ViewModel.InspectorLayout;
+        var focus = ViewModel.FocusedMessage;
+        var layout = focus is null ? ViewModel.InspectorLayout : "Expanded";
         var bottom = layout == "Bottom";
         var right = layout == "Right";
         var ratio = Math.Clamp(preferences.InspectorRatio, .22, .72);
@@ -98,8 +101,9 @@ public partial class MainPage : ContentPage
         RightDivider.IsVisible = right;
         Microsoft.Maui.Controls.Grid.SetRow(InspectorControl, bottom ? 2 : 0);
         Microsoft.Maui.Controls.Grid.SetColumn(InspectorControl, right ? 2 : 0);
-        var stacked = ViewModel.InspectorMode == "Stacked";
-        var beside = ViewModel.InspectorMode == "Side by side";
+        var stacked = focus is null && ViewModel.InspectorMode == "Stacked";
+        var beside = focus is null && ViewModel.InspectorMode == "Side by side";
+        var focusSecondary = focus == "Response" && ViewModel.InspectorMode != "Single";
         var inner = Math.Clamp(preferences.InspectorSecondaryRatio, .22, .78);
         InspectorTop.Height = stacked ? new GridLength(1 - inner, GridUnitType.Star) : GridLength.Star;
         InspectorBottom.Height = stacked ? new GridLength(inner, GridUnitType.Star) : new GridLength(0);
@@ -109,7 +113,8 @@ public partial class MainPage : ContentPage
         InspectorColumnGap.Width = new GridLength(beside ? 6 : 0);
         InspectorRowDivider.IsVisible = stacked;
         InspectorColumnDivider.IsVisible = beside;
-        SecondaryInspectorControl.IsVisible = stacked || beside;
+        PrimaryInspectorControl.IsVisible = !focusSecondary;
+        SecondaryInspectorControl.IsVisible = focusSecondary || stacked || beside;
         Microsoft.Maui.Controls.Grid.SetRow(SecondaryInspectorControl, stacked ? 2 : 0);
         Microsoft.Maui.Controls.Grid.SetColumn(SecondaryInspectorControl, beside ? 2 : 0);
     }
