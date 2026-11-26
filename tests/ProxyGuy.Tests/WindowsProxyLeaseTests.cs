@@ -29,6 +29,7 @@ public sealed class WindowsProxyLeaseTests
         var store = new MemoryStore();
         var lease = new WindowsProxyLease(registry, store);
 
+        Assert.Equal(WindowsProxyLeaseStatus.NoLease, lease.GetStatus());
         Assert.Equal(WindowsProxyLeaseResult.NoLease, lease.Recover());
         Assert.Equal(WindowsProxyLeaseResult.NoLease, lease.Disable());
         Assert.Equal(0, registry.Reads);
@@ -52,18 +53,20 @@ public sealed class WindowsProxyLeaseTests
 
         Assert.Equal(WindowsProxyLeaseResult.Acquired, lease.Enable(Port));
         Assert.True(Applied.Same(registry.Current));
+        Assert.NotNull(registry.Marker);
         Assert.Equal(WindowsProxyLeasePhase.Owned, store.Journal?.Phase);
         registry.BeforeReplace = () => Assert.Equal(WindowsProxyLeasePhase.Restoring, store.Journal?.Phase);
 
         Assert.Equal(WindowsProxyLeaseResult.Restored, lease.Disable());
         Assert.True(before.Same(registry.Current));
+        Assert.Null(registry.Marker);
         Assert.Null(store.Journal);
         Assert.Equal(2, registry.Commits);
         Assert.Equal(2, registry.Notifications);
     }
 
     [Fact]
-    public void IdenticalExistingProxyNeedsNoRegistryWritesOrNotifications()
+    public void IdenticalExistingProxyNeedsNoProxyValueWritesOrNotifications()
     {
         var registry = new MemoryRegistry(Applied);
         var store = new MemoryStore();
@@ -71,6 +74,7 @@ public sealed class WindowsProxyLeaseTests
 
         Assert.Equal(WindowsProxyLeaseResult.Acquired, lease.Enable(Port));
         Assert.Equal(WindowsProxyLeaseResult.Acquired, lease.Enable(Port));
+        Assert.Equal(WindowsProxyLeaseStatus.Owned, lease.GetStatus());
         Assert.Equal(WindowsProxyLeaseResult.Restored, lease.Disable());
         Assert.True(Applied.Same(registry.Current));
         Assert.Equal(0, registry.Commits);
@@ -86,6 +90,8 @@ public sealed class WindowsProxyLeaseTests
         var second = new WindowsProxyLease(registry, store);
 
         Assert.Equal(WindowsProxyLeaseResult.Acquired, owner.Enable(Port));
+        Assert.Equal(WindowsProxyLeaseStatus.Owned, owner.GetStatus());
+        Assert.Equal(WindowsProxyLeaseStatus.Busy, second.GetStatus());
         Assert.Equal(WindowsProxyLeaseResult.Busy, second.Recover());
         Assert.Equal(WindowsProxyLeaseResult.Busy, second.Enable(Port + 1));
         Assert.Equal(WindowsProxyLeaseResult.NoLease, second.Disable());
@@ -127,6 +133,7 @@ public sealed class WindowsProxyLeaseTests
             registry.Current = external;
 
         Assert.Equal(WindowsProxyLeaseResult.Conflict, lease.Disable());
+        Assert.Null(registry.Marker);
         Assert.True(external.Same(registry.Current));
         Assert.Equal(1, registry.Commits);
         Assert.Equal(1, registry.Notifications);
@@ -189,7 +196,7 @@ public sealed class WindowsProxyLeaseTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void RecoversCrashOnEitherSideOfInstallCommit(bool committed)
+    public void LegacyJournalRecoversUsingTheOriginalPairComparison(bool committed)
     {
         var registry = new MemoryRegistry(committed ? Applied : Existing);
         var store = new MemoryStore();
@@ -200,6 +207,85 @@ public sealed class WindowsProxyLeaseTests
         Assert.True(Existing.Same(registry.Current));
         Assert.Null(store.Journal);
         Assert.Equal(committed ? 1 : 0, registry.Notifications);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MarkerDistinguishesCommittedTakeoverFromAnExternalWriterSettingTheSamePair(bool committed)
+    {
+        var journal = new WindowsProxyLeaseJournal(2, Port, WindowsProxyLeasePhase.Preparing, Existing, Guid.NewGuid());
+        var registry = new MemoryRegistry(Applied) { Marker = committed ? journal.Applied().Marker : null };
+        var store = new MemoryStore();
+        store.Write(journal);
+        var lease = new WindowsProxyLease(registry, store);
+
+        Assert.Equal(committed ? WindowsProxyLeaseStatus.Pending : WindowsProxyLeaseStatus.Conflict, lease.GetStatus());
+        Assert.True(Applied.Same(registry.Current));
+        Assert.Same(journal, store.Journal);
+        Assert.Equal(committed ? WindowsProxyLeaseResult.Restored : WindowsProxyLeaseResult.Conflict, lease.Recover());
+        Assert.True((committed ? Existing : Applied).Same(registry.Current));
+        Assert.Equal(committed ? 1 : 0, registry.Commits);
+        Assert.Null(registry.Marker);
+        Assert.Equal(WindowsProxyLeaseStatus.NoLease, lease.GetStatus());
+    }
+
+    [Fact]
+    public void PreparingWithoutCommitIsDiscardedWithoutRegistryWrites()
+    {
+        var registry = new MemoryRegistry(Existing);
+        var store = new MemoryStore();
+        store.Write(new(2, Port, WindowsProxyLeasePhase.Preparing, Existing, Guid.NewGuid()));
+        var lease = new WindowsProxyLease(registry, store);
+
+        Assert.Equal(WindowsProxyLeaseStatus.Pending, lease.GetStatus());
+        Assert.Equal(WindowsProxyLeaseResult.NoLease, lease.Recover());
+        Assert.Equal(0, registry.Commits);
+        Assert.Equal(0, registry.Notifications);
+        Assert.Null(store.Journal);
+    }
+
+    [Fact]
+    public void AnotherMarkerIsNeverClearedEvenWhenProxyValuesMatch()
+    {
+        var registry = new MemoryRegistry(Applied) { Marker = new(3, Guid.NewGuid().ToByteArray()) };
+        var store = new MemoryStore();
+        var lease = new WindowsProxyLease(registry, store);
+        var foreignMarker = registry.Marker;
+        store.Write(new(2, Port, WindowsProxyLeasePhase.Owned, Existing, Guid.NewGuid()));
+
+        Assert.Equal(WindowsProxyLeaseStatus.Conflict, lease.GetStatus());
+        Assert.Equal(WindowsProxyLeaseResult.Conflict, lease.Recover());
+        Assert.Same(foreignMarker, registry.Marker);
+        Assert.True(Applied.Same(registry.Current));
+        Assert.Throws<InvalidDataException>(() => lease.Enable(Port));
+        Assert.Equal(0, registry.Commits);
+        Assert.Equal(0, registry.Notifications);
+    }
+
+    [Fact]
+    public void ConcurrentConflictCleanupFailureLeavesJournalForRecovery()
+    {
+        var registry = new MemoryRegistry(Existing);
+        var store = new MemoryStore();
+        var owner = new WindowsProxyLease(registry, store);
+        Assert.Equal(WindowsProxyLeaseResult.Acquired, owner.Enable(Port));
+        registry.Current = Applied with { Server = Existing.Server };
+        Assert.Equal(WindowsProxyLeaseStatus.Conflict, owner.GetStatus());
+
+        var latest = registry.Current with { Enable = null };
+        registry.BeforeReplace = () => registry.Current = latest;
+        Assert.Throws<IOException>(() => owner.Disable());
+        Assert.NotNull(registry.Marker);
+        Assert.NotNull(store.Journal);
+        Assert.True(latest.Same(registry.Current));
+
+        var next = new WindowsProxyLease(registry, store);
+        Assert.Equal(WindowsProxyLeaseStatus.Conflict, next.GetStatus());
+        Assert.Equal(WindowsProxyLeaseResult.Conflict, next.Recover());
+        Assert.Null(registry.Marker);
+        Assert.Null(store.Journal);
+        Assert.True(latest.Same(registry.Current));
     }
 
     [Fact]
@@ -228,6 +314,8 @@ public sealed class WindowsProxyLeaseTests
         Assert.Throws<IOException>(() => { lease.Disable(); });
         Assert.True(Existing.Same(registry.Current));
         Assert.Equal(WindowsProxyLeasePhase.Restoring, store.Journal?.Phase);
+        Assert.Null(registry.Marker);
+        Assert.Equal(WindowsProxyLeaseStatus.Pending, lease.GetStatus());
 
         registry.FailNotifications = false;
         Assert.Equal(WindowsProxyLeaseResult.Restored, new WindowsProxyLease(registry, store).Recover());
@@ -251,7 +339,7 @@ public sealed class WindowsProxyLeaseTests
             using var ownership = store.TryLock();
             Assert.NotNull(ownership);
             var unusual = new WindowsProxyRegistryValues(new(0, [0, 1, 255]), null);
-            var entry = new WindowsProxyLeaseJournal(1, Port, WindowsProxyLeasePhase.Preparing, unusual);
+            var entry = new WindowsProxyLeaseJournal(2, Port, WindowsProxyLeasePhase.Preparing, unusual, Guid.NewGuid());
             store.Write(entry);
 
             failMove = true;
@@ -259,6 +347,7 @@ public sealed class WindowsProxyLeaseTests
             var fromDisk = Assert.IsType<WindowsProxyLeaseJournal>(store.Read());
             Assert.Equal(WindowsProxyLeasePhase.Preparing, fromDisk.Phase);
             Assert.Equal(Port, fromDisk.Port);
+            Assert.Equal(entry.LeaseId, fromDisk.LeaseId);
             Assert.True(unusual.Same(fromDisk.Before));
 
             failMove = false;
@@ -318,6 +407,7 @@ public sealed class WindowsProxyLeaseTests
     private sealed class MemoryRegistry(WindowsProxyRegistryValues initial) : IWindowsProxyLeaseRegistry
     {
         internal WindowsProxyRegistryValues Current { get; set; } = initial;
+        internal WindowsProxyRegistryValue? Marker { get; set; }
         internal Action? BeforeReplace { get; set; }
         internal bool FailAfterStagingServer { get; init; }
         internal bool FailNotifications { get; set; }
@@ -325,25 +415,27 @@ public sealed class WindowsProxyLeaseTests
         internal int Commits { get; private set; }
         internal int Notifications { get; private set; }
 
-        public WindowsProxyRegistryValues Read()
+        public WindowsProxyRegistrySnapshot Read()
         {
             Reads++;
-            return Current;
+            return new(Current, Marker);
         }
 
-        public bool TryReplace(WindowsProxyRegistryValues expected, WindowsProxyRegistryValues replacement)
+        public bool TryReplace(WindowsProxyRegistrySnapshot expected, WindowsProxyRegistrySnapshot replacement)
         {
             BeforeReplace?.Invoke();
-            if (!Current.Same(expected))
+            if (!new WindowsProxyRegistrySnapshot(Current, Marker).Same(expected))
                 return false;
             if (expected.Same(replacement))
                 return true;
 
-            var staged = Current with { Server = replacement.Server };
+            var staged = Current with { Server = replacement.Values.Server };
             if (FailAfterStagingServer)
                 throw new IOException("Simulated error after staging the first value");
-            Current = staged with { Enable = replacement.Enable };
-            Commits++;
+            Current = staged with { Enable = replacement.Values.Enable };
+            Marker = replacement.Marker;
+            if (!expected.Values.Same(replacement.Values))
+                Commits++;
             return true;
         }
 

@@ -14,6 +14,15 @@ internal enum WindowsProxyLeaseResult
     Conflict
 }
 
+internal enum WindowsProxyLeaseStatus
+{
+    NoLease,
+    Owned,
+    Busy,
+    Pending,
+    Conflict
+}
+
 internal sealed record WindowsProxyRegistryValue(
     [property: JsonRequired] uint Type,
     [property: JsonRequired] byte[] Data)
@@ -36,19 +45,31 @@ internal sealed record WindowsProxyRegistryValues(
         WindowsProxyRegistryValue.Same(Server, other.Server) && WindowsProxyRegistryValue.Same(Enable, other.Enable);
 }
 
+internal sealed record WindowsProxyRegistrySnapshot(WindowsProxyRegistryValues Values, WindowsProxyRegistryValue? Marker)
+{
+    internal bool Same(WindowsProxyRegistrySnapshot other) =>
+        Values.Same(other.Values) && WindowsProxyRegistryValue.Same(Marker, other.Marker);
+}
+
 internal enum WindowsProxyLeasePhase { Preparing, Owned, Restoring }
 
 internal sealed record WindowsProxyLeaseJournal(
     [property: JsonRequired] int Version,
     [property: JsonRequired] int Port,
     [property: JsonRequired] WindowsProxyLeasePhase Phase,
-    [property: JsonRequired] WindowsProxyRegistryValues Before);
+    [property: JsonRequired] WindowsProxyRegistryValues Before,
+    Guid? LeaseId = null)
+{
+    internal WindowsProxyRegistrySnapshot Applied() =>
+        new(WindowsProxyRegistryValues.Loopback(Port), LeaseId is { } id ? new(3, id.ToByteArray()) : null); // REG_BINARY
+}
 
 internal interface IWindowsProxyLeaseRegistry
 {
-    WindowsProxyRegistryValues Read();
-    // Compare and commit both values as a unit. A false result or an exception does not commit either value.
-    bool TryReplace(WindowsProxyRegistryValues expected, WindowsProxyRegistryValues replacement);
+    WindowsProxyRegistrySnapshot Read();
+    // Compare and commit both proxy values and the private lease marker in the same transaction.
+    // A false result or an exception leaves the transaction uncommitted.
+    bool TryReplace(WindowsProxyRegistrySnapshot expected, WindowsProxyRegistrySnapshot replacement);
     void Notify();
 }
 
@@ -75,10 +96,12 @@ internal sealed class WindowsProxyLease(IWindowsProxyLeaseRegistry registry, IWi
             if (_ownership is not null)
             {
                 var active = ReadOwnedJournal();
-                if (registry.Read().Same(WindowsProxyRegistryValues.Loopback(active.Port)))
+                var current = registry.Read();
+                var applied = active.Applied();
+                if (current.Same(applied))
                     return active.Port == port ? WindowsProxyLeaseResult.Acquired : WindowsProxyLeaseResult.Busy;
 
-                try { return RelinquishConflict(); }
+                try { return RelinquishConflict(current, applied.Marker); }
                 finally { ReleaseOwnership(); }
             }
 
@@ -128,14 +151,41 @@ internal sealed class WindowsProxyLease(IWindowsProxyLeaseRegistry registry, IWi
         }
     }
 
+    // Observational only: does not change the registry or the journal.
+    internal WindowsProxyLeaseStatus GetStatus()
+    {
+        lock (_gate)
+        {
+            if (_ownership is not null)
+            {
+                var active = ReadOwnedJournal();
+                return registry.Read().Same(active.Applied()) ? WindowsProxyLeaseStatus.Owned : WindowsProxyLeaseStatus.Conflict;
+            }
+
+            using var leaseLock = store.TryLock();
+            if (leaseLock is null)
+                return WindowsProxyLeaseStatus.Busy;
+            if (store.Read() is not { } entry)
+                return WindowsProxyLeaseStatus.NoLease;
+            return GetRecoveryAction(entry, entry.Applied(), registry.Read()) == RecoveryAction.Conflict
+                ? WindowsProxyLeaseStatus.Conflict : WindowsProxyLeaseStatus.Pending;
+        }
+    }
+
+    private enum RecoveryAction { Restore, FinishRestore, DiscardUncommitted, Conflict }
+
     private WindowsProxyLeaseResult Install(int port)
     {
-        var applied = WindowsProxyRegistryValues.Loopback(port);
-        var entry = new WindowsProxyLeaseJournal(1, port, WindowsProxyLeasePhase.Preparing, registry.Read());
+        var before = registry.Read();
+        if (before.Marker is not null)
+            throw new InvalidDataException("A Windows proxy lease marker has no matching recovery journal.");
+
+        var entry = new WindowsProxyLeaseJournal(2, port, WindowsProxyLeasePhase.Preparing, before.Values, Guid.NewGuid());
+        var applied = entry.Applied();
         store.Write(entry);
 
         bool installed;
-        try { installed = registry.TryReplace(entry.Before, applied); }
+        try { installed = registry.TryReplace(before, applied); }
         catch (Exception installError)
         {
             // This transaction did not commit. Do not restore an identical proxy another writer may have set.
@@ -152,7 +202,7 @@ internal sealed class WindowsProxyLease(IWindowsProxyLeaseRegistry registry, IWi
         try
         {
             store.Write(entry with { Phase = WindowsProxyLeasePhase.Owned });
-            if (!entry.Before.Same(applied))
+            if (!entry.Before.Same(applied.Values))
                 registry.Notify();
             return WindowsProxyLeaseResult.Acquired;
         }
@@ -177,44 +227,68 @@ internal sealed class WindowsProxyLease(IWindowsProxyLeaseRegistry registry, IWi
     private WindowsProxyLeaseResult Restore(WindowsProxyLeaseJournal entry)
     {
         var current = registry.Read();
-        var applied = WindowsProxyRegistryValues.Loopback(entry.Port);
-        if (current.Same(applied))
+        var applied = entry.Applied();
+        switch (GetRecoveryAction(entry, applied, current))
         {
-            if (!entry.Before.Same(applied))
-            {
-                // The journal covers both sides of the atomic registry commit, including a crash before notification.
+            case RecoveryAction.Restore:
                 if (entry.Phase != WindowsProxyLeasePhase.Restoring)
                     store.Write(entry with { Phase = WindowsProxyLeasePhase.Restoring });
-                if (!registry.TryReplace(applied, entry.Before))
-                    return RelinquishConflict();
-                registry.Notify();
-            }
-        }
-        else if (!current.Same(entry.Before) || entry.Phase == WindowsProxyLeasePhase.Owned)
-        {
-            return RelinquishConflict();
-        }
-        else if (entry.Phase == WindowsProxyLeasePhase.Restoring)
-        {
-            registry.Notify();
-        }
-        else
-        {
-            // The install transaction did not commit, so there is nothing to restore or notify.
-            store.Delete();
-            return WindowsProxyLeaseResult.NoLease;
+
+                if (!registry.TryReplace(current, new(entry.Before, null)))
+                {
+                    var latest = registry.Read();
+                    if (GetRecoveryAction(entry, applied, latest) != RecoveryAction.Conflict)
+                        throw new IOException("The Windows proxy changed during recovery. Retry recovery.");
+                    return RelinquishConflict(latest, applied.Marker);
+                }
+                if (!entry.Before.Same(current.Values))
+                    registry.Notify();
+                break;
+            case RecoveryAction.FinishRestore:
+                if (!entry.Before.Same(applied.Values))
+                    registry.Notify();
+                break;
+            case RecoveryAction.DiscardUncommitted:
+                store.Delete();
+                return WindowsProxyLeaseResult.NoLease;
+            default:
+                return RelinquishConflict(current, applied.Marker);
         }
 
         store.Delete();
         return WindowsProxyLeaseResult.Restored;
     }
 
+    private static RecoveryAction GetRecoveryAction(WindowsProxyLeaseJournal entry, WindowsProxyRegistrySnapshot applied,
+        WindowsProxyRegistrySnapshot current)
+    {
+        // Version 1 entries predate the marker. Continue recovering old entries using the original
+        // comparison of the proxy pair, but never recover an old entry over a newer lease marker.
+        if (current.Same(applied))
+            return RecoveryAction.Restore;
+        if (current.Marker is not null || !current.Values.Same(entry.Before))
+            return RecoveryAction.Conflict;
+
+        return entry.Phase switch
+        {
+            WindowsProxyLeasePhase.Restoring => RecoveryAction.FinishRestore,
+            WindowsProxyLeasePhase.Preparing => RecoveryAction.DiscardUncommitted,
+            _ => RecoveryAction.Conflict
+        };
+    }
+
     private WindowsProxyLeaseJournal ReadOwnedJournal() =>
         store.Read() ?? throw new InvalidDataException("The active Windows proxy lease journal is missing.");
 
-    private WindowsProxyLeaseResult RelinquishConflict()
+    private WindowsProxyLeaseResult RelinquishConflict(WindowsProxyRegistrySnapshot? observed = null,
+        WindowsProxyRegistryValue? ownedMarker = null)
     {
-        // Server and Enable are one setting. Restoring just one could disable an external proxy or revive a stale one.
+        // Never write either proxy value after an external edit. Clear only the marker we own,
+        // and keep the journal for another attempt if the registry changes during that cleanup.
+        if (ownedMarker is not null && observed is not null &&
+            WindowsProxyRegistryValue.Same(ownedMarker, observed.Marker) &&
+            !registry.TryReplace(observed, observed with { Marker = null }))
+            throw new IOException("The Windows proxy changed during conflict cleanup. Retry recovery.");
         store.Delete();
         return WindowsProxyLeaseResult.Conflict;
     }
@@ -252,7 +326,8 @@ internal sealed class FileWindowsProxyLeaseStore(string directory, Action<string
         using (file)
         {
             var entry = JsonSerializer.Deserialize<WindowsProxyLeaseJournal>(file);
-            if (entry is not { Version: 1, Port: >= 1 and <= 65535, Before: not null } ||
+            if (entry is not { Version: 1 or 2, Port: >= 1 and <= 65535, Before: not null } ||
+                (entry.Version == 1 ? entry.LeaseId is not null : entry.LeaseId is null || entry.LeaseId == Guid.Empty) ||
                 !Enum.IsDefined(entry.Phase) ||
                 entry.Before.Server is { Data: null } || entry.Before.Enable is { Data: null })
                 throw new InvalidDataException("The Windows proxy lease journal is invalid.");

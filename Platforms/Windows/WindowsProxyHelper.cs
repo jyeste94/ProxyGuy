@@ -8,11 +8,17 @@ namespace ProxyGuy;
 
 internal static class WindowsProxyHelper
 {
-    private static readonly WindowsProxyLease Lease = CreateLease();
+    private const string InternetSettings = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
-    internal static WindowsProxyLeaseResult Enable(int port) => Lease.Enable(port);
-    internal static WindowsProxyLeaseResult Disable() => Lease.Disable();
-    internal static WindowsProxyLeaseResult Recover() => Lease.Recover();
+    private static class ProductionLease
+    {
+        internal static readonly WindowsProxyLease Instance = CreateLease();
+    }
+
+    internal static WindowsProxyLeaseResult Enable(int port) => ProductionLease.Instance.Enable(port);
+    internal static WindowsProxyLeaseResult Disable() => ProductionLease.Instance.Disable();
+    internal static WindowsProxyLeaseResult Recover() => ProductionLease.Instance.Recover();
+    internal static WindowsProxyLeaseStatus GetStatus() => ProductionLease.Instance.GetStatus();
 
     private static WindowsProxyLease CreateLease()
     {
@@ -22,11 +28,11 @@ internal static class WindowsProxyHelper
         if (string.IsNullOrEmpty(appData))
             throw new IOException("Windows local app data is unavailable.");
 
-        return new WindowsProxyLease(new CurrentUserProxyRegistry(),
+        return new WindowsProxyLease(new CurrentUserProxyRegistry(InternetSettings, NotifyWinInet),
             new FileWindowsProxyLeaseStore(Path.Combine(appData, "ProxyGuy"), ReplaceJournal));
     }
 
-    private static void ReplaceJournal(string source, string target)
+    internal static void ReplaceJournal(string source, string target)
     {
         const uint ReplaceExisting = 1;
         const uint WriteThrough = 8;
@@ -38,22 +44,45 @@ internal static class WindowsProxyHelper
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool MoveFileExW(string existingFile, string newFile, uint flags);
 
-    private sealed class CurrentUserProxyRegistry : IWindowsProxyLeaseRegistry
+    private static void NotifyWinInet()
     {
-        private const string InternetSettings = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+        const int SettingsChanged = 39;
+        const int Refresh = 37;
+        var changed = InternetSetOptionW(IntPtr.Zero, SettingsChanged, IntPtr.Zero, 0);
+        var changeError = changed ? 0 : Marshal.GetLastPInvokeError();
+        var refreshed = InternetSetOptionW(IntPtr.Zero, Refresh, IntPtr.Zero, 0);
+        if (!changed || !refreshed)
+            throw new Win32Exception(changed ? Marshal.GetLastPInvokeError() : changeError,
+                "Could not notify WinINet of the Windows proxy settings change.");
+    }
+
+    [DllImport("wininet.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool InternetSetOptionW(IntPtr internet, int option, IntPtr buffer, int length);
+
+    internal sealed class CurrentUserProxyRegistry(string subKey, Action notify) : IWindowsProxyLeaseRegistry
+    {
+        internal const string MarkerName = "ProxyGuy.ProxyLease";
         private const string Server = "ProxyServer";
         private const string Enable = "ProxyEnable";
         private const int FileNotFound = 2;
         private const int MoreData = 234;
+        private const int TransactionalConflict = 6800;
 
-        public WindowsProxyRegistryValues Read()
+        public WindowsProxyRegistrySnapshot Read()
         {
-            using var key = Registry.CurrentUser.OpenSubKey(InternetSettings)
-                ?? throw new IOException("Current-user Windows Internet Settings are unavailable.");
+            using var key = Registry.CurrentUser.OpenSubKey(subKey)
+                ?? throw new IOException("The Windows proxy registry key is unavailable.");
             return Read(key.Handle);
         }
 
-        public bool TryReplace(WindowsProxyRegistryValues expected, WindowsProxyRegistryValues replacement)
+        public bool TryReplace(WindowsProxyRegistrySnapshot expected, WindowsProxyRegistrySnapshot replacement)
+        {
+            try { return TryReplaceTransaction(expected, replacement); }
+            catch (Win32Exception ex) when (ex.NativeErrorCode == TransactionalConflict) { return false; }
+        }
+
+        private bool TryReplaceTransaction(WindowsProxyRegistrySnapshot expected, WindowsProxyRegistrySnapshot replacement)
         {
             // A non-transacted writer can invalidate this transaction. Do not fall back to
             // sequential registry writes: a changed proxy pair must never be partly restored.
@@ -63,7 +92,7 @@ internal static class WindowsProxyHelper
             if (transaction.IsInvalid)
                 throw new Win32Exception(Marshal.GetLastPInvokeError(), "Could not begin a Windows proxy registry transaction.");
 
-            Check(RegOpenKeyTransactedW(Registry.CurrentUser.Handle, InternetSettings, 0, QueryAndSetValue,
+            Check(RegOpenKeyTransactedW(Registry.CurrentUser.Handle, subKey, 0, QueryAndSetValue,
                 out var key, transaction, IntPtr.Zero));
             using (key)
             {
@@ -72,28 +101,19 @@ internal static class WindowsProxyHelper
                 if (expected.Same(replacement))
                     return true;
 
-                WriteIfChanged(key, Server, expected.Server, replacement.Server);
-                WriteIfChanged(key, Enable, expected.Enable, replacement.Enable);
+                WriteIfChanged(key, Server, expected.Values.Server, replacement.Values.Server);
+                WriteIfChanged(key, Enable, expected.Values.Enable, replacement.Values.Enable);
+                WriteIfChanged(key, MarkerName, expected.Marker, replacement.Marker);
                 if (!CommitTransaction(transaction))
                     throw new Win32Exception(Marshal.GetLastPInvokeError(), "Could not commit the Windows proxy registry transaction.");
                 return true;
             }
         }
 
-        public void Notify()
-        {
-            const int SettingsChanged = 39;
-            const int Refresh = 37;
-            var changed = InternetSetOptionW(IntPtr.Zero, SettingsChanged, IntPtr.Zero, 0);
-            var changeError = changed ? 0 : Marshal.GetLastPInvokeError();
-            var refreshed = InternetSetOptionW(IntPtr.Zero, Refresh, IntPtr.Zero, 0);
-            if (!changed || !refreshed)
-                throw new Win32Exception(changed ? Marshal.GetLastPInvokeError() : changeError,
-                    "Could not notify WinINet of the Windows proxy settings change.");
-        }
+        public void Notify() => notify();
 
-        private static WindowsProxyRegistryValues Read(SafeRegistryHandle key) =>
-            new(ReadValue(key, Server), ReadValue(key, Enable));
+        private static WindowsProxyRegistrySnapshot Read(SafeRegistryHandle key) =>
+            new(new(ReadValue(key, Server), ReadValue(key, Enable)), ReadValue(key, MarkerName));
 
         private static WindowsProxyRegistryValue? ReadValue(SafeRegistryHandle key, string name)
         {
@@ -159,10 +179,6 @@ internal static class WindowsProxyHelper
 
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern int RegDeleteValueW(SafeRegistryHandle key, string value);
-
-        [DllImport("wininet.dll", ExactSpelling = true, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool InternetSetOptionW(IntPtr internet, int option, IntPtr buffer, int length);
     }
 }
 #endif
