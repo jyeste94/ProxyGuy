@@ -1,82 +1,56 @@
 # ProxyGuy
 
-**ProxyGuy** is a free, cross-platform HTTP(S) debugging proxy built with .NET MAUI and Titanium.Web.Proxy. It delivers a professional traffic-inspection experience comparable to Proxyman, while remaining completely zero-cost and open for customization.
+Local desktop HTTP(S) debugging proxy built with .NET 8 MAUI, CommunityToolkit MVVM and Titanium.Web.Proxy. The core workspace runs without a browser or external capture service.
 
-## Table of Contents
-- [Features](#features)
-- [Architecture Overview](#architecture-overview)
-- [Prerequisites](#prerequisites)
-- [Build & Run](#build--run)
-- [Usage](#usage)
-- [Example Workflow](#example-workflow)
-- [Troubleshooting & Tips](#troubleshooting--tips)
-- [Contributing](#contributing)
+## Requirements and build
 
-## Features
-- Capture and inspect HTTP and HTTPS requests routed through `127.0.0.1:9090` with per-request logging.
-- Domain-aware sidebar that groups traffic by host and keeps a running history of recent backends.
-- Instant filtering by domain, HTTP method, status code, or free-text search to isolate the traffic that matters.
-- Rich request/response inspector with headers, bodies, and automatic JSON pretty printing for structured payloads.
-- Live session controls to start or pause listening, clear the timeline, collapse the sidebar, and focus on key details.
-- One-click export of any captured exchange to a timestamped text file for offline analysis or sharing.
+- Windows 10/11 x64, .NET 8 SDK, MAUI Windows workload, Visual Studio with **.NET Multi-platform App UI development** and Windows SDK tooling. Unpackaged execution needs **Windows App Runtime 1.5 x64**.
+- Mac Catalyst is the default on macOS: .NET 8 SDK, MAUI Mac Catalyst workload and a compatible Xcode. The overhaul was built and exercised on Windows; verify Mac Catalyst separately.
 
-## Architecture Overview
-- **Frontend:** .NET MAUI single-project UI targeting Windows, macOS (Mac Catalyst), iOS, and Android.
-- **Proxy engine:** [Titanium.Web.Proxy](https://github.com/justcoding121/Titanium-Web-Proxy) handles low-level proxying, SSL decryption, and stream interception.
-- **State management:** CommunityToolkit MVVM bindings keep the UI reactive across request lists, filters, and detail panels.
-- **Storage:** Exported sessions and app data are written to the per-platform application data folder.
+From a Visual Studio Developer PowerShell on Windows:
 
-## Prerequisites
-Ensure the following tooling is installed before building the project:
-- [.NET 8 SDK](https://dotnet.microsoft.com/download) (`dotnet --list-sdks` should show 8.x).
-- .NET MAUI workloads for your target platforms:
-  - `dotnet workload install maui` (installs all supported workloads).
-  - Optional: install `maui-ios`, `maui-android`, or `maui-maccatalyst` individually if you only need specific targets.
-- Platform-specific requirements:
-  - **Windows:** Visual Studio 2022 17.8+ with the ".NET Multi-platform App UI development" workload, Windows 10 version 19041 or later.
-  - **macOS/iOS:** Xcode 15+, the .NET 8 SDK for macOS Arm64/Intel, and the MAUI workloads listed above.
-  - **Android:** Android SDK 34+, device or emulator, and the Android MAUI workload.
-
-## Build & Run
-Clone the repository and restore dependencies:
-```bash
-cd ProxyGuy
-dotnet restore ProxyGuy.sln
+```powershell
+msbuild ProxyGuy.csproj -restore -p:Configuration=Release
+.\bin\Release\net8.0-windows10.0.19041.0\win10-x64\ProxyGuy.exe
 ```
 
-Build or run for the platform you need:
+For `dotnet build`, point WindowsAppSDK at Visual Studio’s PRI tooling:
 
-| Platform | Command |
-| --- | --- |
-| Windows (WinUI) | `dotnet build ProxyGuy.sln -c Debug -f net8.0-windows10.0.19041.0`<br>`dotnet build ProxyGuy.sln -t:Run -f net8.0-windows10.0.19041.0` |
-| macOS (Mac Catalyst) | `dotnet build ProxyGuy.sln -c Debug -f net8.0-maccatalyst`<br>`dotnet build ProxyGuy.sln -t:Run -f net8.0-maccatalyst` |
-| Android | `dotnet build ProxyGuy.sln -c Debug -f net8.0-android`<br>`dotnet build ProxyGuy.sln -t:Run -f net8.0-android` |
-| iOS (simulator) | `dotnet build ProxyGuy.sln -c Debug -f net8.0-ios`<br>`dotnet build ProxyGuy.sln -t:Run -f net8.0-ios /p:_DeviceName=:v2:udid=<simulator-udid>` |
-
-> Tip: Use `-c Release` for production-ready binaries once you are satisfied with your local testing.
-
-## Usage
-1. Launch ProxyGuy on your desktop or device. The proxy listens on `127.0.0.1:9090` by default.
-2. Toggle **Listening** if you need to pause or resume the capture session.
-3. Point the device or application under test to the ProxyGuy proxy:
-   - **Desktop:** Configure system proxy settings to use `http://127.0.0.1:9090` for HTTP and HTTPS traffic.
-   - **Mobile:** Connect the device to the same network as ProxyGuy and set the Wi-Fi proxy to the machine running the app.
-   - **Command line:** Add `--proxy http://127.0.0.1:9090` (curl) or the equivalent flag for your tooling.
-4. Generate traffic. Requests and responses will appear grouped by domain in the sidebar and detailed in the main panel.
-5. Select any entry to inspect headers, payloads, durations, and status codes. Toggle between raw and prettified JSON views as needed.
-6. Use the export action to save a full transcript of the selected exchange to a local text file.
-
-## Example Workflow
-```bash
-# Start proxy from your desktop, then from another terminal:
-curl --proxy http://127.0.0.1:9090 https://api.example.com/health
+```powershell
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -property installationPath
+$pri = Get-ChildItem "$vs\MSBuild\Microsoft\VisualStudio" -Filter Microsoft.Build.Packaging.Pri.Tasks.dll -Recurse |
+    Select-Object -First 1 -ExpandProperty DirectoryName
+dotnet build ProxyGuy.csproj -c Release "-p:AppxMSBuildToolsPath=$pri/"
 ```
-The request immediately surfaces in ProxyGuy, letting you validate headers, cookies, and payloads before sharing the captured trace with teammates.
 
-## Troubleshooting & Tips
-- HTTPS interception requires trusting the root certificate generated by Titanium.Web.Proxy. Consult the Titanium documentation for platform-specific trust instructions if browsers warn about untrusted certificates.
-- Close other proxy tools (including Proxyman) that may already occupy port 9090 before launching ProxyGuy, or adjust the listening port in the source.
-- If a platform build fails after installing workloads, run `dotnet workload repair` to ensure tooling is synchronized with your SDK version.
+On macOS: `dotnet build ProxyGuy.csproj -c Release -f net8.0-maccatalyst` (add `-t:Run` to launch).
 
-## Contributing
-Contributions are welcome. Open an issue to discuss improvements, submit pull requests for bug fixes or new features, and help expand ProxyGuy into the most capable free alternative to Proxyman.
+### Install a Windows release
+
+Extract `ProxyGuy-win10-x64.zip` into a local directory. Install the .NET 8 Desktop Runtime and Windows App Runtime 1.5 x64 if missing, then run `ProxyGuy.exe` from the extracted directory. Keep the companion files with it. No proxy settings or certificate trust change merely by opening the app.
+
+## Use
+
+1. Click **Start proxy**. The default endpoint is `127.0.0.1:9090`; change the port in **Settings** while stopped. Traffic is only routed to ProxyGuy when a client is configured for it. Windows system-wide proxy takeover is optional and off by default.
+2. Point an authorized development client at the loopback endpoint. For a local origin on port 5000: `curl --noproxy sentinel.invalid --proxy http://127.0.0.1:9090 http://127.0.0.1:5000/health`.
+3. Select a source or authority and combine filters such as `method:POST status:5xx` or `duration:>500ms size:>100kb`. The sidebar’s search only filters sources. Use **Pause recording** to stop adding rows without interrupting forwarding.
+4. Select an exchange for headers, query, cookies, body, raw text and timing. Use the row context menu for Composer, cURL, pins and exports. In **Tools**, select export scope or comparison and manage explicit session files.
+5. Select **Stop proxy** when done. If Windows takeover was enabled, ProxyGuy restores the settings it owned. After an unexpected exit, reopen ProxyGuy to recover its orphaned lease. It does not overwrite detected external changes.
+
+![ProxyGuy capturing six synthetic HTTP exchanges on Windows](docs/screenshots/proxyguy-capture.png)
+
+[Empty workspace](docs/screenshots/proxyguy-empty.png) · [Dark theme and JSON inspector](docs/screenshots/proxyguy-dark-inspector.png)
+
+### Authorized HTTPS
+
+Start ProxyGuy to generate its protected local CA. Open **Tools → Root certificate**, review the fingerprint, then export or install the **public certificate** explicitly. Add the exact authorized host under **SSL proxying**. Without an enabled matching rule, HTTPS remains an encrypted CONNECT tunnel. Do not disable certificate validation or bypass certificate pinning. See [security and recovery](docs/SECURITY.md).
+
+## Design and limits
+
+Snapshots flow from the Titanium adapter to an indexed, bounded, in-memory session. The UI receives coalesced revisions; bodies that can safely be buffered are loaded on demand and larger captured bodies are cached locally. Preferences and bodies use separate storage. Tool errors surface in the status bar or tool screen; diagnostics include the last UI apply duration, body disk use and coalesced revisions.
+
+This engine version does not provide full protocol/wire fidelity. Chunked, compressed, unknown-length and oversized bodies are forwarded without capture. No HTTP/2 inspection, WebSocket frame viewer, active HTML preview or LAN exposure is advertised. HAR redaction still keeps URL paths; review files for secrets before sharing.
+
+- [Audit and implementation map](docs/PROXYGUY-2-AUDIT.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Capture](docs/CAPTURE-PIPELINE.md) · [Desktop UX](docs/UI-DESIGN-SYSTEM.md)
+- [Tests and smoke test](docs/TESTING.md) · [Measured results](docs/PERFORMANCE.md) · [Changelog](docs/PROXYGUY-2-CHANGELOG.md)
