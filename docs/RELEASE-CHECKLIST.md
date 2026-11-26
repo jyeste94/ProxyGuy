@@ -30,3 +30,10 @@ Extrae el ZIP completo, abre `ProxyGuy.exe`, deja desactivado **System proxy on 
 **Validación registrada:** versión `2.1.0.0`, identidad `ProxyGuy`, icono, runtimeconfig, PRI de WinUI y ausencia del marcador de laboratorio en el ZIP. Extracción en directorio vacío: 370 archivos y hashes de ejecutable, ensamblado, PRI e icono iguales a los del directorio de empaquetado. Se verificó arranque y cierre con la variante Release aislada; no se ejecutó el ZIP de producción en el perfil personal ni en una VM limpia.
 
 Artefacto local: `%TEMP%\ProxyGuy-21\release\ProxyGuy-2.1.0-win-x64.zip` (SHA-256 `fe6cccf8387e0a319e1105d66f33f295a2ab80111e321b1f342c827c25a09be9`). El contenido corresponde al código de aplicación de `049502acea`; no está incluido en Git.
+
+## Puerta de 2.2 — no distribuir el binario de laboratorio
+
+- Exigir continuidad del PID original, del tiempo de inicio y del listener durante las sesiones largas; no contar una sesión reemplazada ni un éxito solo de HTTP como estabilidad total.
+- Confirmar retención y navegación bajo expulsión, consistencia de inspector/filtro, p95 de filtrado a 100.000 y ausencia de regresiones HTTP, HTTPS, HAR y WinINet/PAC. Consultar las pruebas y bloqueos en [calidad 2.2](PROXYGUY-2.2-QUALITY-REPORT.md).
+- Solo entonces versionar y generar un candidato portable Windows x64 2.2.0, verificar arranque limpio en un guest y comprobar runtime, permisos, liberación de puerto y recuperación exacta del proxy. Inventariar y verificar SHA-256 al extraer el ZIP. Excluir perfiles, dumps, capturas, HAR, CA y marcadores de laboratorio.
+- No etiquetar ni publicar sin autorización. El artefacto y SHA-256 anteriores son exclusivamente de 2.1.

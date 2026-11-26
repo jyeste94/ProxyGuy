@@ -10,6 +10,8 @@ Ejercita normalización/consultas, orden numérico, generaciones y revisiones, e
 
 Resultado de 2.1 en Windows x64, Release: **188/188**. Incluye retención concurrente, import/export, lease, body taps y límites de codificación, CodeViewer y navegación por paths. No instala confianza ni escribe configuraciones personales.
 
+La rama 2.2 conserva los 188 casos y registra **218/218**. Añade proyección virtual y caché, snapshots descartados, orden de IDs, filtrado de metadatos, Structure incremental y exportación HAR con entrada concurrente. [Resultados de 2.2](PROXYGUY-2.2-QUALITY-REPORT.md).
+
 ## Windows: integración real con loopback
 
 Compila una identidad de laboratorio en un directorio separado, con un `AppxPackage` indicado en el README. `ProxyGuy.Validation` identifica este build; no lo distribuyas.
@@ -29,14 +31,16 @@ La prueba captura GET, POST, gzip, chunked, longitud desconocida y una respuesta
 
 `tests/Smoke-Https.ps1` valida HTTPS con un trust store por cliente; sigue [HTTPS-VALIDATION.md](HTTPS-VALIDATION.md). `tests/Validate-WindowsProxyLease.ps1` ejecuta transacciones de Windows en una clave HKCU descartable sin tocar Internet Settings. `tests/Measure-Windows.ps1` exige un build de laboratorio; resultados y parámetros en [UI-PERFORMANCE.md](UI-PERFORMANCE.md).
 
+En 2.2, usa un directorio y un puerto exclusivos por ejecución: `-ProveLab` comprueba continuidad, `-ProveHar` aísla el selector nativo a 100/s, `-ScrollAtCapacity -VerifyScrollAnchor` comprueba la posición durante expulsiones y `-FilterAt100k` aísla la precarga. `-SustainedMinutes` verifica ownership y heartbeat. Sigue [el protocolo](SOAK-TESTING.md) y no reutilices el directorio de una corrida inválida.
+
 ## Matriz manual restante
 
-1. En un perfil Windows descartable, configura un proxy anterior y un `ProxyOverride`, agrega PAC, habilita temporalmente *System proxy on start* y verifica restauración tras Stop, cierre y reinicio después de terminar el proceso. Cambia el valor desde fuera mientras está activo y verifica que se informa conflicto sin sobrescribirlo. El lease tiene regresiones aisladas; este procedimiento comprueba WinINet real.
+1. Para WinINet/PAC real, usa solo el [procedimiento para Windows Sandbox](WININET-SANDBOX.md). No extrapoles de la clave temporal de Windows ni habilites el proxy o la CA en tu perfil personal.
 2. Con un origen HTTPS local que ya sea de confianza para ese perfil, abre Tools → Root certificate, verifica la huella, instala la CA pública con consentimiento, añade el host exacto en SSL Proxying y repite la petición con un cliente que confíe en la CA. Verifica que quitar la regla deja solo CONNECT, que un certificado de upstream inválido falla y que quitar confianza solo retira la huella actual.
 3. Valida Composer, Pause/Continue/Abort/timeout de breakpoint, Map Local (headers repetidos/HEAD/204/archivo eliminado) y exportación/cancelación con archivos locales. Comprueba que ningún envío ocurre hasta una acción explícita del usuario.
 4. Revisa modos de inspector y splitters a 1280×720, 1366×768, 1920×1080, 2560×1440 y 3840×2160, al 100/125/150/200 %. Incluye teclado, narrador, estado vacío y errores. Valida macOS por separado con el workload Mac Catalyst; no se verificó en el equipo Windows.
 
-## Alcance por superficie
+## Alcance histórico por superficie — 2.1
 
 | Superficie | Evidencia y límites |
 |---|---|

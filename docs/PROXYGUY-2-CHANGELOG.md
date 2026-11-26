@@ -1,5 +1,11 @@
 # ProxyGuy — cambios de la rama
 
+## 2.2 — desarrollo, sin distribución
+
+- Proyección por ID en WinUI, modelos de fila bajo demanda, caché acotado y ancla por ID. Filtro y sidebar usan versiones independientes; Structure actualiza sus contadores al ingresar o expulsar tráfico.
+- RichEdit aplica los formatos en lotes cancelables. HAR conserva el flujo incremental y agrupa escrituras.
+- El laboratorio correlaciona salida de aplicación, actividad, heartbeat y propietario del listener; registra acciones UIA por separado. Los perfiles de producción no activan estas métricas. [Estado de validación](PROXYGUY-2.2-QUALITY-REPORT.md).
+
 ## 2.1
 
 - HTTPS validado en loopback con CA de confianza por cliente, firma de hojas .NET compatible con Schannel, CA privada opcional por host exacto y diagnóstico CONNECT.
