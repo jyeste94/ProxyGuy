@@ -27,7 +27,7 @@ On macOS: `dotnet build ProxyGuy.csproj -c Release -f net8.0-maccatalyst` (add `
 
 ### Install a Windows release
 
-Extract `ProxyGuy-win10-x64.zip` into a local directory. Install the .NET 8 Desktop Runtime and Windows App Runtime 1.5 x64 if missing, then run `ProxyGuy.exe` from the extracted directory. Keep the companion files with it. No proxy settings or certificate trust change merely by opening the app.
+Build a local candidate with `powershell -File scripts/Build-WindowsCandidate.ps1 -OutputDirectory "$env:TEMP/ProxyGuy-candidate"`. Extract the generated Windows x64 ZIP, install the .NET 8 Runtime and Windows App Runtime 1.5 x64 if missing, then run `ProxyGuy.exe` with its companion files. Opening the app does not acquire the system proxy or install certificate trust; an orphaned lease is recovered. See the [release checklist](docs/RELEASE-CHECKLIST.md).
 
 ## Use
 
@@ -36,21 +36,23 @@ Extract `ProxyGuy-win10-x64.zip` into a local directory. Install the .NET 8 Desk
 3. Select a source or authority and combine filters such as `method:POST status:5xx` or `duration:>500ms size:>100kb`. The sidebar’s search only filters sources. Use **Pause recording** to stop adding rows without interrupting forwarding.
 4. Select an exchange for headers, query, cookies, body, raw text and timing. Use the row context menu for Composer, cURL, pins and exports. In **Tools**, select export scope or comparison and manage explicit session files.
 5. Select **Stop proxy** when done. If Windows takeover was enabled, ProxyGuy restores the settings it owned. After an unexpected exit, reopen ProxyGuy to recover its orphaned lease. It does not overwrite detected external changes.
+6. Use **Help** for setup guidance or **Tools → Test local proxy** to generate one request against an ephemeral loopback origin. **Structure** browses exact host and encoded path segments without merging exchanges.
 
-![ProxyGuy capturing six synthetic HTTP exchanges on Windows](docs/screenshots/proxyguy-capture.png)
+![ProxyGuy inspecting a JSON response in Windows](docs/screenshots/v2.1/json-code.png)
 
-[Empty workspace](docs/screenshots/proxyguy-empty.png) · [Dark theme and JSON inspector](docs/screenshots/proxyguy-dark-inspector.png)
+[Dark workspace](docs/screenshots/v2.1/proxyguy-dark-inspector.png) · [Structure view](docs/screenshots/v2.1/url-structure.png) · [HTTPS capture](docs/screenshots/v2.1/https.png)
 
 ### Authorized HTTPS
 
-Start ProxyGuy to generate its protected local CA. Open **Tools → Root certificate**, review the fingerprint, then export or install the **public certificate** explicitly. Add the exact authorized host under **SSL proxying**. Without an enabled matching rule, HTTPS remains an encrypted CONNECT tunnel. Do not disable certificate validation or bypass certificate pinning. See [security and recovery](docs/SECURITY.md).
+Start ProxyGuy to generate its protected local CA. In **Tools → Root certificate**, review the fingerprint and export or install only the **public certificate**. Add the exact authorized host under **SSL proxying**. A development origin that uses a private CA can use **Trust origin CA…** on one exact rule, without adding any Windows root trust. With no enabled match, HTTPS remains an encrypted CONNECT tunnel. Do not disable validation or bypass pinning. See [HTTPS validation](docs/HTTPS-VALIDATION.md) and [security and recovery](docs/SECURITY.md).
 
 ## Design and limits
 
-Snapshots flow from the Titanium adapter to an indexed, bounded, in-memory session. The UI receives coalesced revisions; bodies that can safely be buffered are loaded on demand and larger captured bodies are cached locally. Preferences and bodies use separate storage. Tool errors surface in the status bar or tool screen; diagnostics include the last UI apply duration, body disk use and coalesced revisions.
+Snapshots flow from the Titanium adapter into an indexed, bounded session. HTTP/1 payloads are observed as forwarded, with separate encoded and decoded limits for bodies, local storage quotas and lazy inspection. The WinUI CodeViewer displays literal text with syntax colors, line numbers, folding, and paged previews. macOS uses a basic read-only editor.
 
-This engine version does not provide full protocol/wire fidelity. Chunked, compressed, unknown-length and oversized bodies are forwarded without capture. No HTTP/2 inspection, WebSocket frame viewer, active HTML preview or LAN exposure is advertised. HAR redaction still keeps URL paths; review files for secrets before sharing.
+No HTTP/2 inspection, WebSocket frames, exact HTTP wire/framing, active HTML preview, or LAN exposure is advertised. For encodings and lifecycle limits see [body capture](docs/BODY-CAPTURE.md). HAR redaction keeps URL paths; review files for secrets before sharing.
 
 - [Audit and implementation map](docs/PROXYGUY-2-AUDIT.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Capture](docs/CAPTURE-PIPELINE.md) · [Desktop UX](docs/UI-DESIGN-SYSTEM.md)
 - [Tests and smoke test](docs/TESTING.md) · [Measured results](docs/PERFORMANCE.md) · [Changelog](docs/PROXYGUY-2-CHANGELOG.md)
+- [2.1 quality report](docs/PROXYGUY-2.1-QUALITY-REPORT.md) · [Real WinUI load measurements](docs/UI-PERFORMANCE.md)

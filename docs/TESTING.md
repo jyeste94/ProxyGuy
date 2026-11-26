@@ -8,18 +8,16 @@ dotnet test tests/ProxyGuy.Tests/ProxyGuy.Tests.csproj -c Release
 
 Ejercita normalización/consultas, orden numérico, generaciones y revisiones, estado terminal y retención, cuerpos en disco y cancelación, reglas SSL, breakpoints, redacción/exportación, lease de Windows simulado y recuperación PHP con archivos temporales. No instala certificados ni modifica el registro real.
 
-Resultado Windows x64, Release: **144/144**. Incluye round-trip de sesión, importación HAR, diff estructural, búsqueda en cuerpos, jerarquía PSL y árbol JSON. xUnit 2.9.2/runner 2.8.2 y Microsoft.NET.Test.Sdk 17.11.1 son dependencias solo de pruebas, compatibles con .NET 8; no se añadió un paquete de runtime.
-
-Tras los cambios finales a la importación cancelable y exclusión por autoridad, la ejecución focal de `SessionArchiveTests` y `TrafficSessionTests` pasó **22/22**.
+Resultado de 2.1 en Windows x64, Release: **188/188**. Incluye retención concurrente, import/export, lease, body taps y límites de codificación, CodeViewer y navegación por paths. No instala confianza ni escribe configuraciones personales.
 
 ## Windows: integración real con loopback
 
-Compila con un `ApplicationId` aislado y uno de los directorios `AppxPackage` explicados en el README:
+Compila una identidad de laboratorio en un directorio separado, con un `AppxPackage` indicado en el README. `ProxyGuy.Validation` identifica este build; no lo distribuyas.
 
 ```powershell
 $out = Join-Path $env:TEMP 'ProxyGuy-Overhaul-Validation'
 dotnet build ProxyGuy.csproj -c Release -o "$out/app" `
-  -p:ApplicationId=com.companyname.proxyguy.overhaulvalidation `
+  -p:ProxyGuyValidation=true -p:ApplicationId=com.companyname.proxyguy.overhaulvalidation `
   "-p:AppxMSBuildToolsPath=$pri"
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/Smoke-Windows.ps1 `
   -App "$out/app/ProxyGuy.exe" -ScreenshotDirectory "$out/screens"
@@ -27,7 +25,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/Smoke-Windows.ps1 `
 
 Necesita un escritorio interactivo de Windows y Windows App Runtime 1.5. El puerto 9090 debe estar libre, sin otra instancia de ProxyGuy y sin habilitar la toma global en la identidad de validación. La prueba levanta un origen loopback efímero y usa UI Automation y `curl.exe`. No contacta servicios públicos.
 
-El build Release de Windows x64 terminó con **0 advertencias y 0 errores**. El smoke comprobó seis rutas reales: GET, POST con conservación del cuerpo, chunked, gzip, 204 y 503. También verificó filtros de método y cuerpo, ancho de la columna ID (96 → 176 px), dos valores de un header repetido, Pretty y expansión del árbol JSON, cambio de tema, pausa sin interrumpir el tráfico, reinicio y liberación del listener al cerrar.
+La prueba captura GET, POST, gzip, chunked, longitud desconocida y una respuesta grande con límite, valida filtros y el inspector nativo, cambia tema y verifica pausa, reinicio y cierre. `-VerifyTools` agrega escenarios de Map Local, Breakpoints y Composer. Véanse los resultados ejecutados en [2.1](PROXYGUY-2.1-QUALITY-REPORT.md).
+
+`tests/Smoke-Https.ps1` valida HTTPS con un trust store por cliente; sigue [HTTPS-VALIDATION.md](HTTPS-VALIDATION.md). `tests/Validate-WindowsProxyLease.ps1` ejecuta transacciones de Windows en una clave HKCU descartable sin tocar Internet Settings. `tests/Measure-Windows.ps1` exige un build de laboratorio; resultados y parámetros en [UI-PERFORMANCE.md](UI-PERFORMANCE.md).
 
 ## Matriz manual restante
 
@@ -40,7 +40,7 @@ El build Release de Windows x64 terminó con **0 advertencias y 0 errores**. El 
 
 | Superficie | Evidencia y límites |
 |---|---|
-| Captura y ciclo de vida | El smoke de loopback verifica HTTP y el listener. La matriz anterior cubre restauración real WinINet y confianza HTTPS, aún no ejecutadas. |
+| Captura y ciclo de vida | HTTP y HTTPS selectivo verificados con WinUI y loopback, incluida confianza por cliente. 100 ciclos de captura/pausa/reinicio. WinINet y confianza instalada en Windows siguen reservados al perfil descartable. |
 | Sesión y consistencia | Pruebas automatizadas de retención, pins, pausa, generaciones, revisiones terminales, rechazo de eventos tardíos, coalescencia y ausencia de duplicados bajo concurrencia sintética. No prueban todos los fallos del transporte. |
-| Navegación y virtualización | Grids de viewport finito con `CollectionView`. Falta medir estabilidad del scroll y selección bajo ráfagas sostenidas, coste del filtro hasta la pantalla y latencia p95 de selección. |
+| Navegación y virtualización | `CollectionView` con viewport finito y hasta 28 filas realizadas en las cargas A/B/C. Latencia de selección y límites de automatización en [UI-PERFORMANCE.md](UI-PERFORMANCE.md). |
 | Herramientas y preferencias | Regresiones portátiles de reglas, redacción y formatos, diff, inspector y leases. Pendiente el recorrido completo de herramientas, paneles y preferencias en Windows y macOS. |

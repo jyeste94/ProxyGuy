@@ -1,4 +1,14 @@
-# ProxyGuy 2.0 — cambios de la rama
+# ProxyGuy — cambios de la rama
+
+## 2.1
+
+- HTTPS validado en loopback con CA de confianza por cliente, firma de hojas .NET compatible con Schannel, CA privada opcional por host exacto y diagnóstico CONNECT.
+- Captura incremental HTTP/1 con políticas de texto/binario, gzip/deflate/Brotli decodificados bajo demanda, cuotas independientes y estado de prefijos truncados.
+- Recuperación de Windows con ownership transaccional y acción explícita de restauración. Clear conserva confirmación pero no bloquea el resto del workspace con un modal.
+- Structure por URL, orden de autoridades por última actividad, ayuda y prueba local, CodeViewer nativo, Hex y Timing, maximización temporal de panel.
+- Harness WinUI independiente, verificación TLS y del registro aislado, ZIP Windows x64 local sin publicación automática.
+
+## 2.0
 
 - Configuración segura por defecto: startup sin listener ni cambios de proxy global, selección SSL por host, instalación CA explícita, y validación TLS normal del Composer.
 - Núcleo: revisiones inmutables, generaciones, índice por autoridad e ID, retención configurable, deltas coalescidos y métricas observadas de presentación.
