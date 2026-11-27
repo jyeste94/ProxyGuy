@@ -1,4 +1,23 @@
-# Checklist de distribución Windows x64 — 2.1
+# Checklist de distribución Windows x64
+
+## 2.2.1 — candidato interno, no release pública
+
+Consulta el [informe 2.2.1](PROXYGUY-2.2.1-QUALITY-REPORT.md) antes de empaquetar. El resultado de laboratorio solo se usa para comprobar comportamiento; no equivale a un ZIP de producción ni a una instalación limpia.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Build-WindowsCandidate.ps1 `
+  -OutputDirectory artifacts/ProxyGuy-2.2.1-win-x64
+```
+
+El directorio de salida debe ser nuevo. `portable/` contiene la aplicación completa; el ZIP, su `.sha256` e `inventory.csv` permiten verificar nombre relativo, bytes y SHA-256. Valida versión `2.2.1` / `2.2.1.0` y ausencia de marcador de laboratorio, perfiles, claves privadas, sesiones, capturas y dumps. Para probar el ZIP, comprueba su hash, extrae el conjunto completo en otro directorio vacío y compara cada archivo con el inventario. El ZIP conserva los runtimes .NET 8 x64 y Windows App Runtime 1.5 x64 como dependencias, no como instaladores incluidos.
+
+Artefacto local de evaluación: `artifacts/ProxyGuy-2.2.1-win-x64/portable/ProxyGuy.exe`; descarga local empaquetada `artifacts/ProxyGuy-2.2.1-win-x64/ProxyGuy-2.2.1-win-x64.zip`. Verifica el `.sha256` adyacente. En el primer inicio deja desactivado **System proxy on start**; comprueba **Stopped**, pulsa **Start proxy** y usa **Tools → Test local proxy** antes de conectar un cliente autorizado. No requiere instalar confianza para HTTP.
+
+Para actualizar, detén el proxy en la versión anterior y ciérrala, verifica y extrae el ZIP a una carpeta nueva; no mezcles DLL ni recursos PRI de distintas versiones. Mantén el portable anterior hasta verificar primero el [recorrido local](MANUAL-ACCEPTANCE-TEST.md). Para retirar la versión, detén el listener, restaura la configuración con **Settings → Restore previous proxy** si quedó una toma pendiente y retira solo la CA instalada por huella si la instalaste. Elimina la carpeta extraída; borrar el perfil es opcional y no elimina las sesiones guardadas fuera.
+
+WinINet/PAC real, recuperación de confianza en un usuario descartable, instalación limpia, soak completo, validación visual amplia y revisión de seguridad/dependencias son puertas de release pública. No etiquetar, subir ni publicar desde la preparación del portable.
+
+## Historial: checklist 2.1 y puerta 2.2
 
 ## Construir sin publicar
 

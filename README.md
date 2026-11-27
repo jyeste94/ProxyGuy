@@ -25,9 +25,9 @@ dotnet build ProxyGuy.csproj -c Release "-p:AppxMSBuildToolsPath=$pri/"
 
 On macOS: `dotnet build ProxyGuy.csproj -c Release -f net8.0-maccatalyst` (add `-t:Run` to launch).
 
-### Install a Windows release
+### Evaluate the Windows portable
 
-Build a local candidate with `powershell -File scripts/Build-WindowsCandidate.ps1 -OutputDirectory "$env:TEMP/ProxyGuy-candidate"`. Extract the generated Windows x64 ZIP, install the .NET 8 Runtime and Windows App Runtime 1.5 x64 if missing, then run `ProxyGuy.exe` with its companion files. Opening the app does not acquire the system proxy or install certificate trust; an orphaned lease is recovered. See the [release checklist](docs/RELEASE-CHECKLIST.md).
+The local Windows x64 2.2.1 candidate is **framework-dependent**: open `artifacts/ProxyGuy-2.2.1-win-x64/portable/ProxyGuy.exe`, or extract its full ZIP. If rebuilding, run `powershell -File scripts/Build-WindowsCandidate.ps1 -OutputDirectory <new-directory>`. It requires .NET 8 Runtime and Windows App Runtime 1.5 x64. Opening the app does not acquire the system proxy or install certificate trust; an orphaned lease is recovered. See [validation limits](docs/PROXYGUY-2.2.1-QUALITY-REPORT.md) and the [release checklist](docs/RELEASE-CHECKLIST.md).
 
 ## Use
 
@@ -38,9 +38,9 @@ Build a local candidate with `powershell -File scripts/Build-WindowsCandidate.ps
 5. Select **Stop proxy** when done. If Windows takeover was enabled, ProxyGuy restores the settings it owned. After an unexpected exit, reopen ProxyGuy to recover its orphaned lease. It does not overwrite detected external changes.
 6. Use **Help** for setup guidance or **Tools → Test local proxy** to generate one request against an ephemeral loopback origin. **Structure** browses exact host and encoded path segments without merging exchanges.
 
-![ProxyGuy 2.2 inspecting a loopback JSON response in WinUI](docs/screenshots/v2.2/json-code.png)
+![ProxyGuy 2.2.1 inspecting a loopback JSON response in WinUI](docs/screenshots/v2.2.1/json-code.png)
 
-[Dark workspace](docs/screenshots/v2.2/proxyguy-dark-inspector.png) · [Structure view](docs/screenshots/v2.2/url-structure.png) · [Historical 2.1 screenshots](docs/screenshots/v2.1/)
+[Dark workspace](docs/screenshots/v2.2.1/proxyguy-dark-inspector.png) · [Structure view](docs/screenshots/v2.2.1/url-structure.png) · Historical screenshots: [2.2](docs/screenshots/v2.2/) and [2.1](docs/screenshots/v2.1/)
 
 ### Authorized HTTPS
 
@@ -50,7 +50,7 @@ Start ProxyGuy to generate its protected local CA. In **Tools → Root certifica
 
 Snapshots flow from the Titanium adapter into an indexed, bounded session. HTTP/1 payloads are observed as forwarded, with separate encoded and decoded limits for bodies, local storage quotas and lazy inspection. The WinUI CodeViewer displays literal text with syntax colors, line numbers, folding, and paged previews. macOS uses a basic read-only editor.
 
-On the 2.2 development branch, Windows binds request IDs and constructs row models only for realized rows or explicit inspection. The retained history is independent of the row cache; URL Structure updates incrementally. See [data virtualization](docs/DATA-VIRTUALIZATION.md).
+On Windows, the request viewport binds IDs and constructs row models only for realized rows or explicit inspection. The retained history is independent of the row cache; URL Structure updates incrementally. See [data virtualization](docs/DATA-VIRTUALIZATION.md).
 
 No HTTP/2 inspection, WebSocket frames, exact HTTP wire/framing, active HTML preview, or LAN exposure is advertised. For encodings and lifecycle limits see [body capture](docs/BODY-CAPTURE.md). HAR redaction keeps URL paths; review files for secrets before sharing.
 
@@ -59,3 +59,4 @@ No HTTP/2 inspection, WebSocket frames, exact HTTP wire/framing, active HTML pre
 - [Tests and smoke test](docs/TESTING.md) · [Measured results](docs/PERFORMANCE.md) · [Changelog](docs/PROXYGUY-2-CHANGELOG.md)
 - [2.1 quality report](docs/PROXYGUY-2.1-QUALITY-REPORT.md) · [Real WinUI load measurements](docs/UI-PERFORMANCE.md)
 - [2.2 quality and release gates](docs/PROXYGUY-2.2-QUALITY-REPORT.md) · [2.1 vs. 2.2 measurements](docs/PROXYGUY-2.2-PERFORMANCE.md) · [Soak protocol](docs/SOAK-TESTING.md)
+- [2.2.1 quality and gates](docs/PROXYGUY-2.2.1-QUALITY-REPORT.md) · [Scroll and selection](docs/SCROLL-AND-SELECTION-VALIDATION.md) · [Representative filters](docs/FILTER-VALIDATION.md) · [15–20 minute local walkthrough](docs/MANUAL-ACCEPTANCE-TEST.md)

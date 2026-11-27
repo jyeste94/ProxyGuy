@@ -12,6 +12,8 @@ Resultado de 2.1 en Windows x64, Release: **188/188**. Incluye retención concur
 
 La rama 2.2 conserva los 188 casos y registra **218/218**. Añade proyección virtual y caché, snapshots descartados, orden de IDs, filtrado de metadatos, Structure incremental y exportación HAR con entrada concurrente. [Resultados de 2.2](PROXYGUY-2.2-QUALITY-REPORT.md).
 
+En 2.2.1: [filtros representativos](FILTER-VALIDATION.md), [scroll y selección](SCROLL-AND-SELECTION-VALIDATION.md) y [veredictos](PROXYGUY-2.2.1-QUALITY-REPORT.md). La suite portátil no sustituye la observación del inspector ni el guardado por el picker real.
+
 ## Windows: integración real con loopback
 
 Compila una identidad de laboratorio en un directorio separado, con un `AppxPackage` indicado en el README. `ProxyGuy.Validation` identifica este build; no lo distribuyas.
@@ -32,6 +34,15 @@ La prueba captura GET, POST, gzip, chunked, longitud desconocida y una respuesta
 `tests/Smoke-Https.ps1` valida HTTPS con un trust store por cliente; sigue [HTTPS-VALIDATION.md](HTTPS-VALIDATION.md). `tests/Validate-WindowsProxyLease.ps1` ejecuta transacciones de Windows en una clave HKCU descartable sin tocar Internet Settings. `tests/Measure-Windows.ps1` exige un build de laboratorio; resultados y parámetros en [UI-PERFORMANCE.md](UI-PERFORMANCE.md).
 
 En 2.2, usa un directorio y un puerto exclusivos por ejecución: `-ProveLab` comprueba continuidad, `-ProveHar` aísla el selector nativo a 100/s, `-ScrollAtCapacity -VerifyScrollAnchor` comprueba la posición durante expulsiones y `-FilterAt100k` aísla la precarga. `-SustainedMinutes` verifica ownership y heartbeat. Sigue [el protocolo](SOAK-TESTING.md) y no reutilices el directorio de una corrida inválida.
+
+```powershell
+foreach ($case in 'Workspace','Request','Authority') {
+    powershell -NoProfile -ExecutionPolicy Bypass -File tests/Smoke-Har-Windows.ps1 `
+      -App "$out/app/ProxyGuy.exe" -OutputDirectory "$out/har-$case" -ProxyPort 19323 -ExportCase $case
+}
+```
+
+Usa directorios nuevos sobre NTFS y deja que cada prueba controle una sola ventana. Los menús contextuales se prueban en ventanas aisladas del flujo repetido de guardado. Para repetir con entradas reales de forma guiada, usa el [checklist de 15–20 minutos](MANUAL-ACCEPTANCE-TEST.md).
 
 ## Matriz manual restante
 
