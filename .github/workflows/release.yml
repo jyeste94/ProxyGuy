@@ -15,24 +15,47 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          global-json-file: global.json
 
       - name: Install .NET MAUI workloads
-        run: dotnet workload install maui
+        run: dotnet workload install maui-windows --configfile NuGet.Config
 
       - name: Restore dependencies
-        run: dotnet restore
+        run: dotnet restore ProxyGuy.sln --locked-mode -p:NuGetAuditMode=all
+
+      - name: Audit resolved dependencies
+        run: dotnet package list --project ProxyGuy.sln --no-restore --vulnerable --include-transitive
 
       - name: Run portable regressions
         run: dotnet test tests/ProxyGuy.Tests/ProxyGuy.Tests.csproj -c Release --no-restore
 
       - name: Package Windows x64 candidate
         shell: powershell
-        run: ./scripts/Build-WindowsCandidate.ps1 -OutputDirectory "$env:RUNNER_TEMP/ProxyGuy-candidate"
+        run: ./scripts/Build-WindowsCandidate.ps1 -OutputDirectory "$env:RUNNER_TEMP/ProxyGuy-candidate" -ExpectedVersion 2.3.0
+
+      - name: Verify ZIP and inventory
+        shell: pwsh
+        run: |
+          $root = "$env:RUNNER_TEMP/ProxyGuy-candidate"
+          $stem = "$root/ProxyGuy-2.3.0-win-x64"
+          $hash = (Get-Content "$stem.zip.sha256").Split(' ')[0]
+          if ((Get-FileHash "$stem.zip").Hash -ne $hash) { throw 'ZIP checksum mismatch' }
+          Expand-Archive "$stem.zip" "$root/verified"
+          $inventory = @(Import-Csv "$stem.inventory.csv")
+          $files = @(Get-ChildItem "$root/verified" -File -Recurse -Force)
+          if ($files.Count -ne $inventory.Count) { throw 'ZIP inventory count mismatch' }
+          foreach ($entry in $inventory) {
+              $file = Get-Item -LiteralPath (Join-Path "$root/verified" $entry.Path)
+              if ($file.Length -ne [long]$entry.Bytes -or (Get-FileHash -LiteralPath $file.FullName).Hash -ne $entry.SHA256) {
+                  throw "ZIP inventory mismatch: $($entry.Path)"
+              }
+          }
 
       - name: Upload candidate artifact
         uses: actions/upload-artifact@v4
@@ -41,4 +64,6 @@ jobs:
           path: |
             ${{ runner.temp }}/ProxyGuy-candidate/*.zip
             ${{ runner.temp }}/ProxyGuy-candidate/*.sha256
+            ${{ runner.temp }}/ProxyGuy-candidate/*.inventory.csv
+            ${{ runner.temp }}/ProxyGuy-candidate/README.txt
           if-no-files-found: error

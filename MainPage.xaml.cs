@@ -1,4 +1,7 @@
 using System.ComponentModel;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using ProxyGuy.Services;
 using ProxyGuy.ViewModels;
 #if WINDOWS
@@ -42,6 +45,21 @@ public partial class MainPage : ContentPage
         TrackMouseSplitter(InspectorRowDivider, () => UiPreferences.Current.InspectorSecondaryRatio, ApplyMessageDrag);
         TrackMouseSplitter(InspectorColumnDivider, () => UiPreferences.Current.InspectorSecondaryRatio, ApplyMessageDrag);
 #endif
+    }
+
+    /// <summary>Shows the local build identity and runtime without exposing build paths.</summary>
+    /// <param name="sender">About button.</param>
+    /// <param name="args">Click event data.</param>
+    private async void OnAboutClicked(object? sender, EventArgs args)
+    {
+        var app = typeof(MainPage).Assembly;
+        var build = app.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var target = app.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName;
+        var engine = typeof(Titanium.Web.Proxy.ProxyServer).Assembly.GetName();
+        await DisplayAlertAsync("About ProxyGuy",
+            $"Build: {build}\nConfiguration: {app.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration}\n" +
+            $"Runtime: {RuntimeInformation.FrameworkDescription} ({RuntimeInformation.ProcessArchitecture})\n" +
+            $"Framework: {target}\nEngine: {engine.Name} {engine.Version}", "Close");
     }
 
     protected override async void OnAppearing()

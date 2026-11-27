@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$App,
     [Parameter(Mandatory=$true)][string]$Fixture,
+    [string]$PreviousApp,
     [string]$Screenshot
 )
 $ErrorActionPreference = 'Stop'
@@ -9,6 +10,13 @@ $App = (Resolve-Path $App).Path
 $Fixture = (Resolve-Path $Fixture).Path
 $marker = Join-Path (Split-Path $App) 'ProxyGuy.Validation'
 if (!(Test-Path $marker) -or (Get-Content -Raw $marker).Trim() -ne 'local-only-v1') { throw 'Supply a dedicated ProxyGuyValidation build.' }
+if ($PreviousApp) {
+    $PreviousApp = (Resolve-Path -LiteralPath $PreviousApp).Path
+    $previousMarker = Join-Path (Split-Path $PreviousApp) 'ProxyGuy.Validation'
+    if (!(Test-Path -LiteralPath $previousMarker) -or (Get-Content -Raw -LiteralPath $previousMarker).Trim() -ne 'local-only-v1') {
+        throw 'PreviousApp must be a dedicated validation build.'
+    }
+}
 if (Get-Process ProxyGuy -ErrorAction SilentlyContinue) { throw 'Close the running ProxyGuy before smoke testing.' }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 if ($Screenshot) {
@@ -82,8 +90,9 @@ function Stop-App($Process) {
     }
     if ($Process.ExitCode -ne 0) { throw "ProxyGuy exited $($Process.ExitCode)." }
 }
-function Open-App {
-    $script:process = Start-Process -FilePath $App -PassThru
+# Opens the selected validation executable and waits for its workspace.
+function Open-App([string]$Executable = $App) {
+    $script:process = Start-Process -FilePath $Executable -PassThru
     $hwnd = Wait-For 'ProxyGuy window' {
         $process.Refresh()
         if ($process.HasExited) { throw "App exited $($process.ExitCode)." }
@@ -118,11 +127,24 @@ try {
     if (Find-Ui 'Stop proxy') { throw 'App reported listening on an occupied port.' }
     $portHolder.Stop()
     $portHolder = $null
+    if ($PreviousApp) {
+        Stop-App $process
+        Open-App $PreviousApp
+        Click 'Start proxy'
+        Wait-For 'previous version fixture CA' { (Test-Path $protected) -and (Test-Path $pem) } | Out-Null
+        Stop-App $process
+        $previousKey = (Get-FileHash $protected -Algorithm SHA256).Hash
+        $previousPublic = (Get-FileHash $pem -Algorithm SHA256).Hash
+        Open-App
+    }
     Click 'Start proxy'
     Wait-For 'listener operating manually' { (Find-Ui WorkspaceStatus -Id).Current.Name -like "Recording*127.0.0.1:$port*Manual proxy" } | Out-Null
     if (!(Test-Path $protected) -or !(Test-Path $pem) -or (Test-Path (Join-Path $profile 'rootCert.pfx'))) { throw 'Expected protected key and public PEM only.' }
     $keyFingerprint = (Get-FileHash $protected -Algorithm SHA256).Hash
     $publicFingerprint = (Get-FileHash $pem -Algorithm SHA256).Hash
+    if ($PreviousApp -and ($previousKey -ne $keyFingerprint -or $previousPublic -ne $publicFingerprint)) {
+        throw 'Upgrade replaced the previous protected CA or public identity.'
+    }
     & dotnet.exe $Fixture captured $manifest $pem $port
     if ($LASTEXITCODE -ne 0) { throw 'HTTPS request fixture failed.' }
 
@@ -169,6 +191,19 @@ try {
     if (Find-Ui '/tls-disabled') { throw 'Disabled host was decrypted.' }
     Stop-App $process
     $process = $null
+    if ($PreviousApp) {
+        Open-App $PreviousApp
+        Click 'Start proxy'
+        Wait-For 'previous version reads upgraded preferences' { (Find-Ui WorkspaceStatus -Id).Current.Name -like "Recording*127.0.0.1:$port*Manual proxy" } | Out-Null
+        if ((Get-FileHash $protected -Algorithm SHA256).Hash -ne $previousKey -or (Get-FileHash $pem -Algorithm SHA256).Hash -ne $previousPublic) {
+            throw 'Rollback replaced the protected CA or public identity.'
+        }
+        & dotnet.exe $Fixture opaque $manifest $pem $port
+        if ($LASTEXITCODE -ne 0) { throw 'Previous version failed encrypted forwarding after rollback.' }
+        Stop-App $process
+        $process = $null
+        Write-Output 'PASS: previous CA and isolated v1 profile survive upgrade and rollback'
+    }
     Write-Output 'PASS: occupied-port handling, persisted protected CA, per-client trust, captured HTTPS headers and JSON bodies, rule disable/removal and encrypted fallback'
 } finally {
     if ($Screenshot -and $process -and !$process.HasExited -and $process.MainWindowHandle -ne [IntPtr]::Zero) {

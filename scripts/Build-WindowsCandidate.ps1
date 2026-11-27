@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
+    [string]$ExpectedVersion = '2.3.0',
     [string]$PriTools
 )
 $ErrorActionPreference = 'Stop'
@@ -22,7 +23,9 @@ $out = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $out) { throw 'Choose a new output directory (never mix files from an earlier build).' }
 $app = Join-Path $out 'portable'
 $null = New-Item -ItemType Directory $out
-& dotnet publish (Join-Path $root 'ProxyGuy.csproj') -c Release -f net8.0-windows10.0.19041.0 -r win10-x64 `
+& dotnet restore (Join-Path $root 'ProxyGuy.csproj') --locked-mode
+if ($LASTEXITCODE -ne 0) { throw 'Locked Windows restore failed.' }
+& dotnet publish (Join-Path $root 'ProxyGuy.csproj') -c Release -f net11.0-windows10.0.19041.0 -r win-x64 --no-restore `
     --self-contained false '-p:ProxyGuyValidation=false' "-p:AppxMSBuildToolsPath=$PriTools/" -o $app
 if ($LASTEXITCODE -ne 0) { throw 'Windows x64 publish failed.' }
 $executable = Join-Path $app 'ProxyGuy.exe'
@@ -37,13 +40,14 @@ foreach ($resource in 'ProxyGuy.pri','Microsoft.UI.Xaml.Controls.pri','appicon.i
 $files = Get-ChildItem -LiteralPath $app -Recurse -Force -File | Sort-Object FullName
 foreach ($file in $files) {
     if ($file.Name -in 'ProxyGuy.Validation','settings.json','rootCert.protected','.rootCert.lock','system-proxy-lease.json','crash_log.txt' -or
+        $file.DirectoryName.Substring($app.Length) -match '[\\/](profile|profiles|sessions|captures|dumps|logs)([\\/]|$)' -or
         $file.Extension -in '.har','.pgsession','.dmp','.etl','.nettrace','.pfx','.p12','.key','.pem','.log','.jsonl') {
         throw "Unexpected private or lab artifact in portable: $($file.Name)"
     }
 }
 $info = (Get-Item -LiteralPath $executable).VersionInfo
 $version = $info.ProductVersion.Split('+')[0]
-if ($version -notmatch '^\d+\.\d+\.\d+$' -or $info.FileVersion -ne "$version.0") {
+if ($version -ne $ExpectedVersion -or $info.FileVersion -ne "$ExpectedVersion.0" -or $info.ProductVersion -notmatch '\+[a-f0-9]{40}$') {
     throw "Executable file version is inconsistent with product version: $($info.FileVersion) / $($info.ProductVersion)"
 }
 $name = "ProxyGuy-$version-win-x64"
@@ -60,4 +64,11 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($app, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath "$zip.sha256" -Encoding ASCII -Value "$sha  $([IO.Path]::GetFileName($zip))"
+Set-Content -LiteralPath (Join-Path $out 'README.txt') -Encoding UTF8 -Value @"
+ProxyGuy $($info.ProductVersion) - internal Windows x64 candidate, not a public release.
+Requires a supported Windows release, .NET 11 Runtime x64 and Windows App Runtime 2.7 x64.
+Verify the ZIP SHA-256; extract all files into an empty directory, then compare with the inventory.
+Run ProxyGuy.exe from the extracted folder. Use Tools > Test local proxy for authorized loopback traffic.
+Do not enable system proxy takeover or install trust for the initial smoke test.
+"@
 Write-Output "$zip`nSHA-256 $sha"

@@ -70,6 +70,7 @@
                     <Button Text="Compare selected" Style="{StaticResource DesktopButton}" Command="{Binding CompareSelectedCommand}" />
                     <Label Text="Latency only" Style="{StaticResource DesktopCaption}" Margin="8,0,0,0" />
                     <Picker ItemsSource="{Binding ThrottleManager.Profiles}" SelectedItem="{Binding ThrottleManager.CurrentProfile}" WidthRequest="150" />
+                    <Button Text="About" Style="{StaticResource DesktopButton}" Clicked="OnAboutClicked" />
                     <Button Text="Exit" Style="{StaticResource DesktopButton}" Command="{Binding ExitApplicationCommand}" />
                 </HorizontalStackLayout>
             </ScrollView>
