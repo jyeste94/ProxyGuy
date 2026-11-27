@@ -1,4 +1,8 @@
+#if WINDOWS
+using ProxyGuy.Platforms.Windows;
+#else
 using CommunityToolkit.Maui.Storage;
+#endif
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Maui.ApplicationModel;
@@ -110,8 +114,7 @@ public partial class MainViewModel
         }
         var redact = ExportRedacted;
         var fileName = scope == "Request" ? $"{RequestFileStem(requests[0])}.har" : $"ProxyGuy_{scope}_{DateTime.Now:yyyyMMdd_HHmmss}.har";
-        Notice = $"Preparing HAR for {requests.Length:N0} requests…";
-        var preparing = true;
+        var preparing = false;
         await SaveStagedExportAsync(fileName, (stream, token) =>
         {
             SortForExport(requests);
@@ -124,6 +127,10 @@ public partial class MainViewModel
         {
             preparing = false;
             Notice = "Choose where to save the HAR file.";
+        }, beforeWrite: () =>
+        {
+            preparing = true;
+            Notice = $"Preparing HAR for {requests.Length:N0} requests…";
         });
         Notice = $"Exported {requests.Length:N0} requests to {(redact ? "redacted HAR" : "HAR")}.";
     });
@@ -173,8 +180,13 @@ public partial class MainViewModel
     }
 
     private static async Task SaveStagedExportAsync(string fileName, Func<Stream, CancellationToken, Task> write,
-        CancellationToken cancellationToken, Action? beforePicker = null)
+        CancellationToken cancellationToken, Action? beforePicker = null, Action? beforeWrite = null)
     {
+#if WINDOWS
+        beforePicker?.Invoke();
+        await SaveWindowsExportAsync(fileName, write, cancellationToken, beforeWrite);
+#else
+        beforeWrite?.Invoke();
         var path = Path.Combine(Services.AppProfile.CacheDirectory, $"ProxyGuy-export-{Guid.NewGuid():N}.tmp");
         await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
             bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
@@ -183,11 +195,15 @@ public partial class MainViewModel
         cancellationToken.ThrowIfCancellationRequested();
         beforePicker?.Invoke();
         await SaveStreamAsync(fileName, stream, cancellationToken);
+#endif
     }
 
     private static async Task SaveStreamAsync(string fileName, Stream stream, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+#if WINDOWS
+        await SaveWindowsExportAsync(fileName, (destination, token) => stream.CopyToAsync(destination, token), cancellationToken);
+#else
 #pragma warning disable CA1416
         var result = await FileSaver.Default.SaveAsync(fileName, stream, cancellationToken);
 #pragma warning restore CA1416
@@ -202,7 +218,27 @@ public partial class MainViewModel
             })
             throw new OperationCanceledException();
         throw result.Exception ?? new IOException("The file picker did not return a destination.");
+#endif
     }
+
+#if WINDOWS
+    private static async Task SaveWindowsExportAsync(string fileName, Func<Stream, CancellationToken, Task> write,
+        CancellationToken cancellationToken, Action? beforeWrite = null)
+    {
+        var path = await WindowsSavePicker.PickAsync(fileName, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        beforeWrite?.Invoke();
+        await Task.Run(() => AtomicExportFile.WriteAsync(path, write, () => MainThread.InvokeOnMainThreadAsync(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var page = Shell.Current?.CurrentPage ?? Application.Current?.MainPage
+                ?? throw new InvalidOperationException("No workspace window is available to confirm replacing the file.");
+            return page.DisplayAlert("Replace existing file?",
+                $"'{Path.GetFileName(path)}' already exists. Replacing it will discard its current contents.",
+                "Replace file", "Keep existing file");
+        }), cancellationToken), cancellationToken);
+    }
+#endif
 
     private static string RequestFileStem(RequestInfo info) =>
         $"ProxyGuy_{SanitizeFileName(info.Method)}_{SanitizeFileName(info.Domain)}_{info.Time:yyyyMMdd_HHmmss}_{info.Sequence}";

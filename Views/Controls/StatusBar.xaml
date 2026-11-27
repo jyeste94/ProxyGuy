@@ -5,7 +5,7 @@
              BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}">
     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Padding="8,0">
         <Label AutomationId="WorkspaceTrafficCounts" Text="{Binding StatusSummary}" ToolTipProperties.Text="{Binding StatusSummary}" Style="{StaticResource DesktopCaption}" />
-        <Label Grid.Column="1" Text="{Binding Notice}" ToolTipProperties.Text="{Binding Notice}" Style="{StaticResource DesktopText}"
+        <Label Grid.Column="1" AutomationId="WorkspaceNotice" Text="{Binding Notice}" ToolTipProperties.Text="{Binding Notice}" Style="{StaticResource DesktopText}"
                TextColor="{AppThemeBinding Light={StaticResource WarningLight}, Dark={StaticResource WarningDark}}" />
         <Label Grid.Column="2" AutomationId="WorkspaceStatus" Text="{Binding ListeningStatusText}" Style="{StaticResource DesktopCaption}" />
     </Grid>

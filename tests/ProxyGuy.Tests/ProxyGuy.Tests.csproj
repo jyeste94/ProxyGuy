@@ -18,6 +18,7 @@
     <Compile Include="../../Helpers/BodyStorage.cs;../../Helpers/HarHelper.cs;../../Helpers/InspectorFormatting.cs;../../Helpers/PostmanHelper.cs;../../Helpers/CurlHelper.cs" Link="Helpers/%(Filename)%(Extension)" />
     <Compile Include="../../Helpers/TrafficComparison.cs;../../Helpers/SessionArchive.cs;../../Helpers/TrafficFileInput.cs;../../Helpers/HarImport.cs" Link="Helpers/%(Filename)%(Extension)" />
     <Compile Include="../../Helpers/JsonTree.cs;../../Helpers/PublicSuffixRules.cs;../../Helpers/CodeDocument.cs;../../Helpers/CodeSyntax.cs" Link="Helpers/%(Filename)%(Extension)" />
+    <Compile Include="../../Helpers/AtomicExportFile.cs" Link="Helpers/AtomicExportFile.cs" />
     <None Include="../../Resources/Raw/public_suffix_list.dat" Link="public_suffix_list.dat" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../Services/TrafficFilter.cs;../../Services/TrafficOrder.cs;../../Services/TrafficSession.cs;../../Services/SslManager.cs;../../Services/TlsOriginTrust.cs;../../Services/UrlStructure.cs;../../Services/RuleManager.cs;../../Services/PhpIniLease.cs" Link="Services/%(Filename)%(Extension)" />
     <Compile Include="../../Services/RequestRows.cs;../../Services/UrlStructureIndex.cs;../../Models/RequestItem.cs" Link="Projection/%(Filename)%(Extension)" />
