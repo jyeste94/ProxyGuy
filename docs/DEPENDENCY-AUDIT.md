@@ -25,4 +25,4 @@ dotnet package list --project ProxyGuy.sln --no-restore --deprecated --include-t
 dotnet package list --project ProxyGuy.sln --no-restore --vulnerable --include-transitive
 ```
 
-CI bloquea auditoría no disponible y hallazgos de severidad alta/crítica durante restore. No se suprimen avisos bajos/moderados. Dependency Graph/Review y Dependabot requieren verificación de configuración del repo remoto. Inventario SHA-256 **no** es SBOM: para publicación, generar SPDX/CycloneDX incluyendo runtime nativo, licencias y atribuciones; pendiente.
+CI bloquea auditoría no disponible y hallazgos de severidad alta/crítica durante restore. No se suprimen avisos bajos/moderados. Acciones fijadas a SHA; configuración mensual de Dependabot para NuGet y Actions, sin auto-merge. Dependency Graph/Review y la ejecución de Dependabot requieren verificación remota. Revisar PRs y lock antes de aceptar cambios; no saltar automáticamente de major de motor. El inventario SHA-256 **no** es SBOM: para publicación, generar SPDX/CycloneDX incluyendo runtime nativo, licencias y atribuciones; pendiente.

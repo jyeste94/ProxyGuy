@@ -1,6 +1,6 @@
 # Arquitectura de ProxyGuy
 
-Se conserva .NET 8 MAUI y CommunityToolkit MVVM. `MauiProgram` registra una instancia de `ProxyServerService`, `TrafficSession`, `BodyStorage`, `MainViewModel` y la página principal. `App` crea la vista después de inicializar los recursos. El resto de ventanas no crea otro listener.
+En 2.3, .NET 11 y MAUI 11 sustituyen a .NET 8/MAUI 8; se conservan CommunityToolkit MVVM y Titanium 3.1.1397. `MauiProgram` registra una instancia de `ProxyServerService`, `TrafficSession`, `BodyStorage`, `MainViewModel` y la página principal. `App` crea la ventana con el Shell después de inicializar los recursos. El resto de ventanas no crea otro listener. El [motor futuro](PROXY-ENGINE-EVALUATION.md) queda fuera del producto.
 
 ```mermaid
 flowchart LR

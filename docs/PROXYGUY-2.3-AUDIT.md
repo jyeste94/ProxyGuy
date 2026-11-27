@@ -21,4 +21,4 @@ dotnet test tests/ProxyGuy.Tests/ProxyGuy.Tests.csproj -c Release
 .\scripts\Build-WindowsCandidate.ps1 -OutputDirectory <directorio-nuevo>
 ```
 
-El inventario de NuGet inicial se registró localmente en `%LOCALAPPDATA%\Temp\opencode\ProxyGuy-2.2.1-dependencies.txt`; `obj/project.assets.json` identifica assets por RID. [Auditoría de dependencias](DEPENDENCY-AUDIT.md).
+El inventario inicial se registró localmente en `%LOCALAPPDATA%\Temp\opencode\ProxyGuy-2.2.1-dependencies.txt`; incluye un error de feed heredado. Los tres comandos de actualización/deprecación/vulnerabilidades se repitieron en el worktree 2.2.1 con solo NuGet.org. `obj/project.assets.json` identifica assets por RID. [Auditoría de dependencias](DEPENDENCY-AUDIT.md).

@@ -1,17 +1,18 @@
 # ProxyGuy
 
-Local desktop HTTP(S) debugging proxy built with .NET 8 MAUI, CommunityToolkit MVVM and Titanium.Web.Proxy. The core workspace runs without a browser or external capture service.
+Local desktop HTTP(S) debugging proxy built with .NET 11, MAUI 11, CommunityToolkit MVVM and Titanium.Web.Proxy. The core workspace runs without a browser or external capture service. **2.3.0 is an internal Windows x64 candidate, not a public release.**
 
 ## Requirements and build
 
-- Windows 10/11 x64, .NET 8 SDK, MAUI Windows workload, Visual Studio with **.NET Multi-platform App UI development** and Windows SDK tooling. Unpackaged execution needs **Windows App Runtime 1.5 x64**.
-- Mac Catalyst is the default on macOS: .NET 8 SDK, MAUI Mac Catalyst workload and a compatible Xcode. The overhaul was built and exercised on Windows; verify Mac Catalyst separately.
+- Supported Windows x64, .NET SDK **11.0.100** and workload set **11.0.100.1**, Visual Studio with **.NET Multi-platform App UI development** and Windows/PRI tooling. The portable needs **.NET 11 Runtime x64** and carries **Windows App SDK 2.7** app-local; guest startup has not been verified.
+- Mac Catalyst remains the default on macOS: install the matching workload and Xcode. Mac Catalyst and mobile targets were not validated on this Windows host.
 
-From a Visual Studio Developer PowerShell on Windows:
+From the repo root on Windows:
 
 ```powershell
-msbuild ProxyGuy.csproj -restore -p:Configuration=Release
-.\bin\Release\net8.0-windows10.0.19041.0\win10-x64\ProxyGuy.exe
+dotnet workload install maui-windows --configfile NuGet.Config
+dotnet restore ProxyGuy.sln --locked-mode
+.\scripts\Build-WindowsCandidate.ps1 -OutputDirectory artifacts/ProxyGuy-2.3.0-win-x64
 ```
 
 For `dotnet build`, point WindowsAppSDK at Visual Studio’s PRI tooling:
@@ -23,11 +24,11 @@ $pri = Get-ChildItem "$vs\MSBuild\Microsoft\VisualStudio" -Filter Microsoft.Buil
 dotnet build ProxyGuy.csproj -c Release "-p:AppxMSBuildToolsPath=$pri/"
 ```
 
-On macOS: `dotnet build ProxyGuy.csproj -c Release -f net8.0-maccatalyst` (add `-t:Run` to launch).
+On macOS: `dotnet build ProxyGuy.csproj -c Release -f net11.0-maccatalyst`. See [platform and tooling details](docs/DOTNET-MIGRATION.md).
 
 ### Evaluate the Windows portable
 
-The local Windows x64 2.2.1 candidate is **framework-dependent**: open `artifacts/ProxyGuy-2.2.1-win-x64/portable/ProxyGuy.exe`, or extract its full ZIP. If rebuilding, run `powershell -File scripts/Build-WindowsCandidate.ps1 -OutputDirectory <new-directory>`. It requires .NET 8 Runtime and Windows App Runtime 1.5 x64. Opening the app does not acquire the system proxy or install certificate trust; an orphaned lease is recovered. See [validation limits](docs/PROXYGUY-2.2.1-QUALITY-REPORT.md) and the [release checklist](docs/RELEASE-CHECKLIST.md).
+The local Windows x64 2.3.0 candidate is **framework-dependent**: use `artifacts/ProxyGuy-2.3.0-win-x64/portable/ProxyGuy.exe` or verify and extract the complete ZIP. Opening the app does not acquire the system proxy or install certificate trust; an orphaned lease is recovered. **Tools → About** shows build, commit, framework, runtime, architecture and engine. See [validation limits](docs/PROXYGUY-2.3-QUALITY-REPORT.md), [rollback](docs/CONFIGURATION-MIGRATION.md), and the [release checklist](docs/RELEASE-CHECKLIST.md).
 
 ## Use
 
@@ -38,9 +39,11 @@ The local Windows x64 2.2.1 candidate is **framework-dependent**: open `artifact
 5. Select **Stop proxy** when done. If Windows takeover was enabled, ProxyGuy restores the settings it owned. After an unexpected exit, reopen ProxyGuy to recover its orphaned lease. It does not overwrite detected external changes.
 6. Use **Help** for setup guidance or **Tools → Test local proxy** to generate one request against an ephemeral loopback origin. **Structure** browses exact host and encoded path segments without merging exchanges.
 
-![ProxyGuy 2.2.1 inspecting a loopback JSON response in WinUI](docs/screenshots/v2.2.1/json-code.png)
+![ProxyGuy 2.3 inspecting a loopback JSON response in WinUI](docs/screenshots/v2.3/json-code.png)
 
 [Dark workspace](docs/screenshots/v2.2.1/proxyguy-dark-inspector.png) · [Structure view](docs/screenshots/v2.2.1/url-structure.png) · Historical screenshots: [2.2](docs/screenshots/v2.2/) and [2.1](docs/screenshots/v2.1/)
+
+[2.3 dark workspace](docs/screenshots/v2.3/proxyguy-dark-inspector.png) · [2.3 Structure](docs/screenshots/v2.3/url-structure.png) · [2.3 HTTPS](docs/screenshots/v2.3/https-upgrade.png)
 
 ### Authorized HTTPS
 

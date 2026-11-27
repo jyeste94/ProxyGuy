@@ -1,6 +1,14 @@
 # Checklist de distribución Windows x64
 
-## 2.2.1 — candidato interno, no release pública
+## 2.3.0 — candidato interno
+
+Reproducir el [build bloqueado](DOTNET-MIGRATION.md), revisar la [auditoría](DEPENDENCY-AUDIT.md), ejecutar la suite y verificar SHA-256 e inventario tras extracción limpia. No probar un build de producción en el perfil personal. Repetir las puertas del [informe de calidad 2.3](PROXYGUY-2.3-QUALITY-REPORT.md). Actions genera artefactos; no firma, etiqueta ni publica GitHub Releases.
+
+- Framework-dependent .NET, portable unpackaged. .NET 11 x64 es externo; `WindowsAppSDKSelfContained=true` incluye 2.7 app-local y exige reconstruir el ZIP para reparar ese componente.
+- `SelfContained=true` incluiría también .NET y aumentaría tamaño y responsabilidad de parcheo. No se publica segunda modalidad sin medir arranque y validar en guest limpio. MSIX no es sinónimo de self-contained; requiere firma e identidad probadas.
+- Para futuro: MSIX aporta identidad y actualizaciones en Windows, pero exige probar rutas/perfil y firma confiable. Inno Setup simplifica bootstrap para unpackaged; WiX/MSI encaja mejor en gestión empresarial con reparación. Ningún instalador debe adquirir el proxy, instalar CA o borrar confianza ajena. Validar desinstalación y rollback antes de elegir.
+
+## 2.2.1 - candidato interno, no release pública
 
 Consulta el [informe 2.2.1](PROXYGUY-2.2.1-QUALITY-REPORT.md) antes de empaquetar. El resultado de laboratorio solo se usa para comprobar comportamiento; no equivale a un ZIP de producción ni a una instalación limpia.
 

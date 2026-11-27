@@ -1,5 +1,7 @@
 # Seguridad
 
+Para 2.3: [auditoría de dependencias](DEPENDENCY-AUDIT.md), [revisión de TLS y privacidad](SECURITY-REVIEW-2.3.md) y [rollback de perfil](CONFIGURATION-MIGRATION.md). La ausencia de alertas de NuGet no certifica seguridad del transporte.
+
 - Utiliza ProxyGuy solamente para tráfico propio o para el que tienes autorización. El listener escucha en `127.0.0.1`, no en la LAN.
 - El proxy de Windows es opt-in. El lease guarda/restaura `ProxyEnable` y `ProxyServer` con tipos y ausencia originales. No escribe bypass, PAC ni autodetección. Una edición externa que rompe el ownership no se sobreescribe. En caso de cierre inesperado, abre otra vez ProxyGuy para recuperar un lease huérfano; si hubo un conflicto, verifica Configuración → Red e Internet → Proxy.
 - SSL no descifra sin una coincidencia de host habilitada. Instalar/retirar confianza requiere consentimiento explícito y utiliza la huella del certificado público actual. Se exporta únicamente DER/PEM público. La clave de la CA usa DPAPI del usuario en Windows y Keychain en Mac Catalyst; no se debe copiar `rootCert.protected` a otro equipo. El tráfico con pinning queda fuera de la intercepción si el cliente no admite una CA de desarrollo; no se deshabilita la validación TLS.

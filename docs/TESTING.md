@@ -14,6 +14,8 @@ La rama 2.2 conserva los 188 casos y registra **218/218**. Añade proyección vi
 
 En 2.2.1: [filtros representativos](FILTER-VALIDATION.md), [scroll y selección](SCROLL-AND-SELECTION-VALIDATION.md) y [veredictos](PROXYGUY-2.2.1-QUALITY-REPORT.md). La suite portátil no sustituye la observación del inspector ni el guardado por el picker real.
 
+En 2.3: **250/250** en .NET 11 Release. Para verificar actualización y rollback, añade `-PreviousApp <exe-de-laboratorio-2.2.1>` a `Smoke-Https.ps1`; con SDKs locales separados, usa `-PreviousDotnetRoot <raíz-dotnet-x64-anterior>`. Solo se aceptan builds marcados, y el perfil temporal se elimina. Ver [informe 2.3](PROXYGUY-2.3-QUALITY-REPORT.md).
+
 ## Windows: integración real con loopback
 
 Compila una identidad de laboratorio en un directorio separado, con un `AppxPackage` indicado en el README. `ProxyGuy.Validation` identifica este build; no lo distribuyas.
@@ -27,7 +29,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/Smoke-Windows.ps1 `
   -App "$out/app/ProxyGuy.exe" -ScreenshotDirectory "$out/screens"
 ```
 
-Necesita un escritorio interactivo de Windows y Windows App Runtime 1.5. El puerto 9090 debe estar libre, sin otra instancia de ProxyGuy y sin habilitar la toma global en la identidad de validación. La prueba levanta un origen loopback efímero y usa UI Automation y `curl.exe`. No contacta servicios públicos.
+Necesita un escritorio interactivo de Windows y los runtimes indicados para cada build (2.3: .NET 11 y Windows App SDK 2.7 app-local; 2.2.1: .NET 8 y Windows App Runtime 1.5 instalado). El puerto 9090 debe estar libre, sin otra instancia de ProxyGuy y sin habilitar la toma global en la identidad de validación. La prueba levanta un origen loopback efímero y usa UI Automation y `curl.exe`. No contacta servicios públicos.
 
 La prueba captura GET, POST, gzip, chunked, longitud desconocida y una respuesta grande con límite, valida filtros y el inspector nativo, cambia tema y verifica pausa, reinicio y cierre. `-VerifyTools` agrega escenarios de Map Local, Breakpoints y Composer. Véanse los resultados ejecutados en [2.1](PROXYGUY-2.1-QUALITY-REPORT.md).
 
