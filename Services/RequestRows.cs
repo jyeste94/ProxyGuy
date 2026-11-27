@@ -23,6 +23,8 @@ public sealed class RequestRows : IList, INotifyCollectionChanged
     internal int CachedModels => _cached.Count;
     internal long ModelsCreated { get; private set; }
     internal long ResetVersion { get; private set; }
+    internal long Generation => _generation;
+    internal long ProjectionVersion { get; private set; }
     public event NotifyCollectionChangedEventHandler? CollectionChanged;
     internal event Action<NotifyCollectionChangedAction, int, long>? IndexChanged;
 
@@ -113,6 +115,7 @@ public sealed class RequestRows : IList, INotifyCollectionChanged
         _count = sorted.Length;
         _head = 0;
         ResetVersion++;
+        ProjectionVersion++;
         for (var cached = _recent.First; cached != null;)
         {
             var next = cached.Next;
@@ -253,6 +256,7 @@ public sealed class RequestRows : IList, INotifyCollectionChanged
         _data[Slot(index)] = snapshot;
         _count++;
         _sortedLookup?.Add(snapshot.Sequence, snapshot);
+        ProjectionVersion++;
         IndexChanged?.Invoke(NotifyCollectionChangedAction.Add, index, snapshot.Sequence);
         CollectionChanged?.Invoke(this, new(NotifyCollectionChangedAction.Add, Model(snapshot), index));
     }
@@ -273,6 +277,7 @@ public sealed class RequestRows : IList, INotifyCollectionChanged
         }
         _count--;
         _sortedLookup?.Remove(old.Sequence);
+        ProjectionVersion++;
         IndexChanged?.Invoke(NotifyCollectionChangedAction.Remove, index, old.Sequence);
         CollectionChanged?.Invoke(this, new(NotifyCollectionChangedAction.Remove, Model(old), index));
         if (forgetModel && _cached.Remove(old.Sequence, out var entry)) _recent.Remove(entry);

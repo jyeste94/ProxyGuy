@@ -8,10 +8,10 @@ public partial class RequestTable : ContentView
     public RequestTable()
     {
         InitializeComponent();
-        RequestsCollection.SelectionChanged += ids => Workspace?.SetSelection(ids);
+        RequestsCollection.SelectionChanged += (ids, newest) => Workspace?.SetSelection(ids, newest);
         RequestsCollection.UserScrolledBack += () =>
         {
-            if (Workspace is { FollowLive: true, IsProjecting: false } vm) vm.FollowLive = false;
+            if (Workspace is { FollowLive: true } vm) vm.FollowLive = false;
         };
     }
 
@@ -22,7 +22,13 @@ public partial class RequestTable : ContentView
     public void Jump(bool latest)
     {
         if (!IsVisible || Workspace is not { } vm) return;
-        RequestsCollection.Jump(vm.VisibleRequests.EdgeIndex(latest), latest);
+        RequestsCollection.Jump(vm.VisibleRequests.EdgeIndex(latest), latest, latest && vm.FollowLive);
+    }
+
+    internal void Follow(long id)
+    {
+        if (IsVisible && Workspace is { } vm)
+            RequestsCollection.Jump(vm.VisibleRequests.IndexOf(id), end: true, follow: true);
     }
 
     public void RestoreSelection()
@@ -30,8 +36,11 @@ public partial class RequestTable : ContentView
         if (Workspace is { } vm) RequestsCollection.RestoreSelection(vm.SelectedIds);
     }
 
-    internal void SaveViewport()
+    internal void SaveViewport(bool reset)
     {
+#if WINDOWS
+        if (!reset) return; // Incremental stability belongs to the native panel.
+#endif
         if (IsVisible && Workspace is { FollowLive: false }) RequestsCollection.SaveAnchor();
     }
 

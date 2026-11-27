@@ -7,6 +7,7 @@ using Microsoft.Maui.Platform;
 using Microsoft.UI.Xaml.Markup;
 using ProxyGuy.Models;
 using ProxyGuy.Services;
+using ProxyGuy.ViewModels;
 using Native = Microsoft.UI.Xaml;
 using ScrollMode = Microsoft.UI.Xaml.Controls.ItemsUpdatingScrollMode;
 
@@ -22,15 +23,17 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
     private RowIds? _ids;
     private RequestRows? _rows;
     private Controls.ScrollViewer? _scroll;
+    private Controls.ItemsStackPanel? _panel;
     private bool _restoringSelection;
-    private (long Id, int Index, double Relative, double Height, long Input, long Reset)? _anchor;
-    private bool _reanchorQueued;
-    private long _lastUserInput;
-    private long _lastProgrammatic;
+    private Anchor? _anchor;
+    private long _inputId, _restoreTicket, _followingId;
+    private long _lastUserInput, _lastProgrammatic, _lastViewSample;
     private double _lastOffset;
     private WorkspaceMetrics? _presentationMetrics;
     private long _presentationStarted, _lastRowCreate, _lastRowRebind;
     private bool _presentationPending;
+
+    private readonly record struct Anchor(long Id, int Index, double Relative, long Input, long Reset, long Generation);
 
     public TrafficViewportHandler() : base(ViewMapper) { }
 
@@ -77,8 +80,13 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         platformView.PreviewKeyDown -= KeyInput;
         DetachPresentation();
         _presentationMetrics = null;
-        if (_scroll != null) _scroll.ViewChanged -= ViewChanged;
+        if (_scroll is { } scroll)
+        {
+            scroll.ViewChanging -= ViewChanging;
+            scroll.ViewChanged -= ViewChanged;
+        }
         _scroll = null;
+        _panel = null;
         SetItems(null);
         base.DisconnectHandler(platformView);
     }
@@ -86,6 +94,9 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
     internal void SetItems(RequestRows? rows)
     {
         if (ReferenceEquals(rows, _rows)) return;
+        _anchor = null;
+        _restoreTicket++;
+        _followingId = 0;
         foreach (var (host, slot) in _active)
         {
             Release(slot);
@@ -111,10 +122,12 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         }
         if (args.InRecycleQueue)
         {
+            Native.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, "");
             if (_active.Remove(host, out var recycled)) Release(recycled);
             return;
         }
         if (_rows is not { } rows || args.Item is not long id || rows.IndexOf(id) is var index && index < 0) return;
+        EnsurePanel();
         if (host.Tag is not RowHost slot)
         {
             var sampled = StartRowSample(ref _lastRowCreate);
@@ -127,6 +140,8 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         }
         if (slot.Model?.Id != id)
         {
+            Native.Automation.AutomationProperties.SetAutomationId(args.ItemContainer,
+                "TrafficRow-" + id.ToString(System.Globalization.CultureInfo.InvariantCulture));
             var sampled = StartRowSample(ref _lastRowRebind);
             Release(slot);
             var model = rows.ModelAt(index);
@@ -168,6 +183,7 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
     {
         DetachPresentation();
         _presentationMetrics?.Elapsed(WorkspaceMeasure.CompositionCallback, _presentationStarted);
+        Trace("sample");
     }
 
     private void DetachPresentation()
@@ -187,19 +203,25 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
 
     private void SelectionChanged(object sender, Controls.SelectionChangedEventArgs args)
     {
-        if (_restoringSelection) return;
-        VirtualView.ReportSelection(PlatformView.SelectedItems.OfType<long>().ToArray());
+        if (_restoringSelection || VirtualView.BindingContext is MainViewModel { IsProjecting: true }) return;
+        long? newest = args.AddedItems.Count > 0 && args.AddedItems[^1] is long added ? added : null;
+        VirtualView.ReportSelection(PlatformView.SelectedItems.OfType<long>().ToArray(), newest);
+        Trace("selection");
     }
 
     internal void RestoreSelection(IReadOnlyList<long> ids)
     {
         if (_rows is not { } rows) return;
+        var selected = PlatformView.SelectedItems;
+        if (selected.Count == ids.Count && selected.OfType<long>().SequenceEqual(ids)) return;
         _restoringSelection = true;
         try
         {
-            PlatformView.SelectedItems.Clear();
+            var missing = ids.ToHashSet();
+            for (var i = selected.Count - 1; i >= 0; i--)
+                if (selected[i] is not long id || !missing.Remove(id)) selected.RemoveAt(i);
             foreach (var id in ids)
-                if (rows.IndexOf(id) >= 0) PlatformView.SelectedItems.Add(id);
+                if (missing.Contains(id) && rows.IndexOf(id) >= 0) selected.Add(id);
         }
         finally { _restoringSelection = false; }
     }
@@ -210,9 +232,18 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         {
             _scroll = scroll;
             _lastOffset = scroll.VerticalOffset;
+            scroll.ViewChanging += ViewChanging;
             scroll.ViewChanged += ViewChanged;
         }
-        if (PlatformView.ItemsPanelRoot is Controls.ItemsStackPanel panel) panel.ItemsUpdatingScrollMode = ScrollMode.KeepItemsInView;
+        EnsurePanel();
+    }
+
+    private void EnsurePanel()
+    {
+        // The panel may not exist at Loaded; the first realized container is another opportunity.
+        if (PlatformView.ItemsPanelRoot is not Controls.ItemsStackPanel panel || ReferenceEquals(_panel, panel)) return;
+        _panel = panel;
+        panel.ItemsUpdatingScrollMode = ScrollMode.KeepItemsInView;
     }
 
     private static Controls.ScrollViewer? FindScroll(Native.DependencyObject current)
@@ -223,82 +254,140 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         return null;
     }
 
-    private void PointerInput(object sender, Native.Input.PointerRoutedEventArgs e) => _lastUserInput = Stopwatch.GetTimestamp();
+    private void UserInput()
+    {
+        _inputId++;
+        _lastUserInput = Stopwatch.GetTimestamp();
+        Trace("input", _anchor);
+    }
+
+    private void PointerInput(object sender, Native.Input.PointerRoutedEventArgs e) => UserInput();
     private void PointerDrag(object sender, Native.Input.PointerRoutedEventArgs e)
     {
-        if (e.GetCurrentPoint(PlatformView).Properties.IsLeftButtonPressed) _lastUserInput = Stopwatch.GetTimestamp();
+        if (e.GetCurrentPoint(PlatformView).Properties.IsLeftButtonPressed) UserInput();
     }
     private void KeyInput(object sender, Native.Input.KeyRoutedEventArgs e)
     {
         if (e.Key is Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down or Windows.System.VirtualKey.Home or
             Windows.System.VirtualKey.End or Windows.System.VirtualKey.PageUp or Windows.System.VirtualKey.PageDown)
-            _lastUserInput = Stopwatch.GetTimestamp();
+            UserInput();
+    }
+
+    private void ViewChanging(object? sender, Controls.ScrollViewerViewChangingEventArgs e)
+    {
+        // UIA scrollbar commands need not raise a routed pointer/key event.
+        if (Math.Abs(e.NextView.VerticalOffset - _lastOffset) > 1 &&
+            Stopwatch.GetElapsedTime(_lastProgrammatic).TotalMilliseconds > 100)
+            _restoreTicket++;
     }
 
     private void ViewChanged(object? sender, Controls.ScrollViewerViewChangedEventArgs e)
     {
         if (_scroll is not { } scroll) return;
         var offset = scroll.VerticalOffset;
-        if (offset < _lastOffset && _lastUserInput > _lastProgrammatic && Stopwatch.GetElapsedTime(_lastUserInput).TotalMilliseconds < 450)
-            VirtualView.ReportUserScroll();
+        if (_followingId != 0 && Math.Abs(offset - _lastOffset) > .5 && _lastUserInput > _lastProgrammatic &&
+            Stopwatch.GetElapsedTime(_lastUserInput).TotalMilliseconds < 500 && _rows is { } rows && _panel is { } panel)
+        {
+            var latest = rows.IndexOf(_followingId);
+            if (latest >= 0 && (latest < panel.FirstVisibleIndex || latest > panel.LastVisibleIndex))
+            {
+                _followingId = 0;
+                VirtualView.ReportUserScroll();
+            }
+        }
         _lastOffset = offset;
+        if (!e.IsIntermediate && Stopwatch.GetElapsedTime(_lastViewSample).TotalMilliseconds >= 200)
+        {
+            _lastViewSample = Stopwatch.GetTimestamp();
+            Trace("view");
+        }
     }
 
-    internal void Scroll(int index, bool end)
+    internal void Scroll(int index, bool end, bool follow)
     {
         if (_rows is not { } rows || (uint)index >= (uint)rows.Count) return;
         _anchor = null;
+        _restoreTicket++;
+        var id = rows.At(index).Sequence;
+        _followingId = follow ? id : 0;
+        if (follow && (_panel is { } panel && index >= panel.FirstVisibleIndex && index <= panel.LastVisibleIndex ||
+            Stopwatch.GetElapsedTime(_lastUserInput).TotalMilliseconds < 120)) return;
         _lastProgrammatic = Stopwatch.GetTimestamp();
-        if (end && _scroll is { } scroll && index == rows.Count - 1)
-            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
-        else PlatformView.ScrollIntoView(rows.At(index).Sequence,
-            end ? Controls.ScrollIntoViewAlignment.Default : Controls.ScrollIntoViewAlignment.Leading);
+        PlatformView.ScrollIntoView(id, end ? Controls.ScrollIntoViewAlignment.Default : Controls.ScrollIntoViewAlignment.Leading);
+        Trace(follow ? "follow" : "jump");
     }
 
     internal void SaveAnchor()
     {
-        if (_reanchorQueued || _rows is not { } rows || _scroll is not { } scroll ||
-            PlatformView.ItemsPanelRoot is not Controls.ItemsStackPanel panel || (uint)panel.FirstVisibleIndex >= (uint)rows.Count) return;
-        var first = panel.FirstVisibleIndex;
-        if (PlatformView.ContainerFromIndex(first) is not Native.FrameworkElement container || container.ActualHeight <= 0) return;
-        var relative = container.TransformToVisual(scroll).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-        _anchor = (rows.At(first).Sequence, first, relative, container.ActualHeight, _lastUserInput, rows.ResetVersion);
+        _anchor = null;
+        if (_rows is not { } rows || _scroll is not { } scroll || _panel is not { } panel ||
+            VisibleContainer(rows, panel.FirstVisibleIndex) is not { } visible) return;
+        _anchor = new(visible.Id, panel.FirstVisibleIndex,
+            RelativeOffset(visible.Container, scroll), _inputId, rows.ResetVersion, rows.Generation);
     }
 
     internal void RestoreAnchor()
     {
-        if (_anchor == null || _reanchorQueued) return;
-        // Appends and revised cells below the viewport do not move its anchor. In particular,
-        // never cancel a concurrent wheel, scrollbar, keyboard or UI Automation scroll for them.
-        if (_anchor is { } unchanged && _rows is { } same && unchanged.Reset == same.ResetVersion &&
-            same.IndexOf(unchanged.Id) == unchanged.Index)
+        var pending = _anchor;
+        _anchor = null;
+        if (pending is not { } anchor || _rows is not { } rows) return;
+        // WinUI handles incremental changes. Only a reset discards its native visual anchor.
+        if (anchor.Reset == rows.ResetVersion) return;
+        var version = rows.ProjectionVersion;
+        var ticket = ++_restoreTicket;
+        if (anchor.Generation != rows.Generation)
         {
-            _anchor = null;
+            Trace("anchor-generation", anchor);
             return;
         }
-        _reanchorQueued = true;
-        if (!PlatformView.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        PlatformView.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            _reanchorQueued = false;
-            var pending = _anchor;
-            _anchor = null;
-            if (pending is not { } anchor || anchor.Input != _lastUserInput || _rows is not { } rows || _scroll is not { } scroll) return;
-            var index = rows.AnchorIndex(anchor.Id, anchor.Index);
-            if (index < 0 || PlatformView.ItemsPanelRoot is not Controls.ItemsStackPanel panel) return;
-            var current = panel.FirstVisibleIndex;
-            if (current == index) return;
-            // KeepItemsInView may retain either the old numeric position or the old ID during
-            // incremental layout. Movement outside that interval (including UIA scrolling) wins.
-            if (anchor.Reset == rows.ResetVersion && current >= 0 &&
-                (current < Math.Min(anchor.Index, index) || current > Math.Max(anchor.Index, index))) return;
-            _lastProgrammatic = Stopwatch.GetTimestamp();
-            if (PlatformView.ContainerFromIndex(index) is Native.FrameworkElement realized)
+            if (ticket != _restoreTicket || anchor.Input != _inputId || !ReferenceEquals(_rows, rows) ||
+                version != rows.ProjectionVersion || _scroll is not { } scroll || _panel is null)
             {
-                var y = realized.TransformToVisual(scroll).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
-                scroll.ChangeView(null, Math.Max(0, scroll.VerticalOffset + y - anchor.Relative), null, true);
+                Trace("anchor-stale", anchor);
+                return;
             }
-            else scroll.ChangeView(null, Math.Max(0, index * anchor.Height - anchor.Relative), null, true);
-        })) _reanchorQueued = false;
+            var index = rows.AnchorIndex(anchor.Id, anchor.Index);
+            if (index < 0) { Trace("anchor-empty", anchor); return; }
+            if (VisibleContainer(rows, index) is { } realized)
+            {
+                var delta = RelativeOffset(realized.Container, scroll) - anchor.Relative;
+                if (Math.Abs(delta) <= .5) { Trace("anchor-native", anchor); return; }
+                var target = Math.Clamp(scroll.VerticalOffset + delta, 0, scroll.ScrollableHeight);
+                if (Math.Abs(target - scroll.VerticalOffset) <= .5) { Trace("anchor-edge", anchor); return; }
+                _lastProgrammatic = Stopwatch.GetTimestamp();
+                Trace(scroll.ChangeView(null, target, null, true) ? "anchor-applied" : "anchor-no-change", anchor);
+            }
+            else
+            {
+                _lastProgrammatic = Stopwatch.GetTimestamp();
+                PlatformView.ScrollIntoView(rows.At(index).Sequence, Controls.ScrollIntoViewAlignment.Leading);
+                Trace("anchor-applied", anchor);
+            }
+        });
+    }
+
+    private (long Id, Native.FrameworkElement Container)? VisibleContainer(RequestRows rows, int index) =>
+        (uint)index < (uint)rows.Count && PlatformView.ContainerFromIndex(index) is Native.FrameworkElement { IsLoaded: true } container &&
+        PlatformView.ItemFromContainer(container) is long id && id == rows.At(index).Sequence
+            ? (id, container) : null;
+
+    private static double RelativeOffset(Native.FrameworkElement container, Controls.ScrollViewer scroll) =>
+        container.TransformToVisual(scroll).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+
+    private void Trace(string reason, Anchor? anchor = null)
+    {
+        if (_presentationMetrics?.Viewport is not { } journal || _rows is not { } rows ||
+            _scroll is not { } scroll || _panel is not { } panel || VirtualView.BindingContext is not MainViewModel vm) return;
+        var firstIndex = panel.FirstVisibleIndex;
+        var lastIndex = panel.LastVisibleIndex;
+        var first = VisibleContainer(rows, firstIndex);
+        var last = VisibleContainer(rows, lastIndex);
+        journal.Record(new(Stopwatch.GetTimestamp(), reason, first?.Id, last?.Id, firstIndex, lastIndex,
+            first is { } top ? RelativeOffset(top.Container, scroll) : null, scroll.VerticalOffset, scroll.ScrollableHeight,
+            scroll.ViewportHeight, anchor?.Id, anchor?.Relative, _inputId, rows.ProjectionVersion, rows.Generation,
+            vm.EvictedRequests, vm.FollowLive, vm.CurrentRequest?.Id, vm.SelectedIds.Count));
     }
 
     private sealed class RowHost(View row)

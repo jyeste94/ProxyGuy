@@ -79,7 +79,7 @@
                     <Button Text="Open session" Style="{StaticResource DesktopButton}" Command="{Binding OpenSessionCommand}" />
                     <Button Text="Import HAR" Style="{StaticResource DesktopButton}" Command="{Binding ImportHarCommand}" />
                     <Button Text="Cancel import" Style="{StaticResource DesktopButton}" Command="{Binding CancelOpenSessionCommand}" />
-                    <Button Text="Session HAR" Style="{StaticResource DesktopButton}" Command="{Binding SaveSessionHarCommand}" />
+                    <Button Text="Session HAR" AutomationId="WorkspaceSessionHar" Style="{StaticResource DesktopButton}" Command="{Binding SaveSessionHarCommand}" />
                     <Button Text="Filtered HAR" Style="{StaticResource DesktopButton}" Command="{Binding SaveFilteredHarCommand}" />
                     <Button Text="Selected HAR" Style="{StaticResource DesktopButton}" Command="{Binding SaveSelectedHarCommand}" />
                     <Button Text="Postman" Style="{StaticResource DesktopButton}" Command="{Binding SaveSessionPostmanCommand}" />

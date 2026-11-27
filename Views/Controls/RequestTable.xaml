@@ -48,11 +48,11 @@
                 </Label>
                 <Button Text="First" Command="{Binding JumpToFirstCommand}" Style="{StaticResource DesktopButton}" />
                 <Button Text="Latest" Command="{Binding JumpToLatestCommand}" Style="{StaticResource DesktopButton}" />
-                <CheckBox IsChecked="{Binding FollowLive}" WidthRequest="28" SemanticProperties.Description="Follow live in capture order" />
+                <CheckBox IsChecked="{Binding FollowLive}" AutomationId="TrafficFollowLive" WidthRequest="28" SemanticProperties.Description="Keep the newest matching request in view" />
                 <Label Text="Follow live" Style="{StaticResource DesktopCaption}" />
             </HorizontalStackLayout>
         </Grid>
-        <ScrollView Grid.Row="4" Orientation="Horizontal" Margin="0,0,12,0" Scrolled="OnColumnsScrolled"
+        <ScrollView Grid.Row="4" Orientation="Horizontal" AutomationId="TrafficColumnScroll" Margin="0,0,12,0" Scrolled="OnColumnsScrolled"
                     BackgroundColor="{AppThemeBinding Light={StaticResource ElevatedLight}, Dark={StaticResource ElevatedDark}}">
         <Grid x:Name="ColumnHeader" HeightRequest="30" ColumnDefinitions="48,58,122,*,54,74,72,24" HorizontalOptions="Start">
             <Button Text="ID" AutomationId="TrafficColumnIdHeader" Style="{StaticResource ColumnButton}" Command="{Binding SortTrafficCommand}" CommandParameter="ID" />
@@ -93,7 +93,7 @@
                 </DataTemplate>
             </local:TrafficViewport.RowTemplate>
         </local:TrafficViewport>
-        <Label Grid.Row="5" Text="No matching requests. Start the proxy and configure a client to use its loopback endpoint."
+        <Label Grid.Row="5" Text="{Binding EmptyTrafficText}" AutomationId="TrafficEmptyState"
                IsVisible="{Binding HasNoVisibleRequests}"
                Style="{StaticResource DesktopCaption}" HorizontalOptions="Center" VerticalOptions="Center" InputTransparent="True" />
     </Grid>

@@ -18,7 +18,7 @@
             <Grid.Triggers><DataTrigger TargetType="Grid" Binding="{Binding IsSidebarCollapsed}" Value="True"><Setter Property="IsVisible" Value="False" /></DataTrigger></Grid.Triggers>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                 <Picker ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource, Mode=TwoWay}" FontSize="12" />
-                <Button Grid.Column="1" Text="All" Style="{StaticResource DesktopButton}" Command="{Binding ShowDomainCommand}" ToolTipProperties.Text="Show traffic for all authorities" />
+                <Button Grid.Column="1" Text="All" AutomationId="TrafficAllDomains" Style="{StaticResource DesktopButton}" Command="{Binding ShowDomainCommand}" ToolTipProperties.Text="Show traffic for all authorities" />
             </Grid>
             <Picker Grid.Row="1" ItemsSource="{Binding SavedFilterNames}" SelectedItem="{Binding SelectedSavedFilter, Mode=TwoWay}"
                     FontSize="12" MinimumHeightRequest="28" Title="Saved searches"

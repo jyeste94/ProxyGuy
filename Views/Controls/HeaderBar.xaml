@@ -7,13 +7,13 @@
         <ScrollView Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
             <HorizontalStackLayout Spacing="6">
             <Label Text="ProxyGuy" FontAttributes="Bold" Style="{StaticResource DesktopText}" Margin="4,0,8,0" />
-            <Button Text="Start proxy" Style="{StaticResource DesktopButton}" Command="{Binding ToggleListeningCommand}" ToolTipProperties.Text="Start or stop the loopback listener">
+            <Button Text="Start proxy" AutomationId="WorkspaceListenerButton" Style="{StaticResource DesktopButton}" Command="{Binding ToggleListeningCommand}" ToolTipProperties.Text="Start or stop the loopback listener">
                 <Button.Triggers>
                     <DataTrigger TargetType="Button" Binding="{Binding IsListening}" Value="True"><Setter Property="Text" Value="Stop proxy" /></DataTrigger>
                     <DataTrigger TargetType="Button" Binding="{Binding IsBusy}" Value="True"><Setter Property="IsEnabled" Value="False" /></DataTrigger>
                 </Button.Triggers>
             </Button>
-            <Button Text="Pause recording" Style="{StaticResource DesktopButton}" Command="{Binding ToggleRecordingCommand}" ToolTipProperties.Text="Pause without stopping the proxy">
+            <Button Text="Pause recording" AutomationId="WorkspaceRecordingButton" Style="{StaticResource DesktopButton}" Command="{Binding ToggleRecordingCommand}" ToolTipProperties.Text="Pause without stopping the proxy">
                 <Button.Triggers><DataTrigger TargetType="Button" Binding="{Binding IsRecording}" Value="False"><Setter Property="Text" Value="Resume recording" /></DataTrigger></Button.Triggers>
             </Button>
             <Button Text="Clear" AutomationId="WorkspaceClearButton" Style="{StaticResource DesktopButton}" Command="{Binding ClearCommand}"
@@ -32,7 +32,7 @@
             </HorizontalStackLayout>
         </ScrollView>
         <HorizontalStackLayout Grid.Column="1" Spacing="6">
-            <Button Text="Tools" Style="{StaticResource DesktopButton}" Command="{Binding ToggleToolsCommand}" />
+            <Button Text="Tools" AutomationId="WorkspaceToolsButton" Style="{StaticResource DesktopButton}" Command="{Binding ToggleToolsCommand}" />
             <Button Text="Settings" AutomationId="WorkspaceSettingsButton" Style="{StaticResource DesktopButton}" Command="{Binding ToggleSettingsCommand}" />
             <Button Text="Help" Style="{StaticResource DesktopButton}" Command="{Binding ShowConnectionHelpCommand}" ToolTipProperties.Text="How to connect a client and test ProxyGuy locally" />
         </HorizontalStackLayout>

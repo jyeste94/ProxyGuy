@@ -30,7 +30,7 @@ public partial class MainPage : ContentPage
         viewModel.FocusSidebarFilterRequested += SidebarControl.FocusFilter;
         viewModel.FocusTrafficFilterRequested += TableControl.FocusFilter;
         viewModel.JumpRequested += TableControl.Jump;
-        viewModel.RequestsAppended += () => TableControl.Jump(true);
+        viewModel.FollowRequested += TableControl.Follow;
         viewModel.RestoreSelectionRequested += TableControl.RestoreSelection;
         viewModel.ProjectionChanging += TableControl.SaveViewport;
         viewModel.ProjectionChanged += TableControl.RestoreViewport;

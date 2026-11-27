@@ -22,7 +22,8 @@ internal sealed partial class TrafficViewport : ContentView
     public TrafficViewport()
     {
 #if !WINDOWS
-        _fallback.SelectionChanged += (_, e) => SelectionChanged?.Invoke(e.CurrentSelection.OfType<RequestItem>().Select(r => r.Id).ToArray());
+        _fallback.SelectionChanged += (_, e) => SelectionChanged?.Invoke(
+            e.CurrentSelection.OfType<RequestItem>().Select(r => r.Id).ToArray(), e.CurrentSelection.OfType<RequestItem>().LastOrDefault()?.Id);
         _fallback.Scrolled += (_, e) =>
         {
             _firstVisible = e.FirstVisibleItemIndex;
@@ -45,7 +46,7 @@ internal sealed partial class TrafficViewport : ContentView
         }
     }
 
-    internal event Action<IReadOnlyList<long>>? SelectionChanged;
+    internal event Action<IReadOnlyList<long>, long?>? SelectionChanged;
     internal event Action? UserScrolledBack;
 
     private void UpdateItems()
@@ -57,11 +58,11 @@ internal sealed partial class TrafficViewport : ContentView
 #endif
     }
 
-    internal void Jump(int index, bool end)
+    internal void Jump(int index, bool end, bool follow = false)
     {
         if (index < 0) return;
 #if WINDOWS
-        (Handler as TrafficViewportHandler)?.Scroll(index, end);
+        (Handler as TrafficViewportHandler)?.Scroll(index, end, follow);
 #else
         _fallback.ScrollTo(index, position: end ? ScrollToPosition.End : ScrollToPosition.Start, animate: false);
 #endif
@@ -101,7 +102,7 @@ internal sealed partial class TrafficViewport : ContentView
     }
 
 #if WINDOWS
-    internal void ReportSelection(IReadOnlyList<long> ids) => SelectionChanged?.Invoke(ids);
+    internal void ReportSelection(IReadOnlyList<long> ids, long? newest) => SelectionChanged?.Invoke(ids, newest);
     internal void ReportUserScroll() => UserScrolledBack?.Invoke();
 #endif
 }

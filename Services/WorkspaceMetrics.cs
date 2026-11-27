@@ -25,6 +25,7 @@ internal sealed class WorkspaceMetrics : IAsyncDisposable
     private readonly Samples[] _samples = Names.Select(_ => new Samples()).ToArray();
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _writer;
+    internal ViewportJournal? Viewport { get; } = ViewportJournal.TryCreate();
     private long _diskBytes;
     private int _retained;
     private long _coalesced;
@@ -132,7 +133,11 @@ internal sealed class WorkspaceMetrics : IAsyncDisposable
     {
         _stop.Cancel();
         try { await _writer.ConfigureAwait(false); }
-        finally { _stop.Dispose(); }
+        finally
+        {
+            _stop.Dispose();
+            if (Viewport is { } viewport) await viewport.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private sealed class Samples

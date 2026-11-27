@@ -22,7 +22,7 @@
                     <Border Style="{DynamicResource StatusBadgeStyle}">
                         <Label Text="{Binding Current.Method}" FontAttributes="Bold" Style="{StaticResource DesktopText}" />
                     </Border>
-                    <Label Grid.Column="1" Text="{Binding Current.Url}"
+                    <Label Grid.Column="1" Text="{Binding Current.Url}" AutomationId="InspectorRequestUrl"
                            Style="{StaticResource DesktopText}" ToolTipProperties.Text="{Binding Current.Url}" />
                     <Border Grid.Column="2" Style="{DynamicResource StatusBadgeStyle}">
                         <Label Text="{Binding StatusText}" Style="{StaticResource DesktopCaption}" />
@@ -46,7 +46,7 @@
                                 </DataTrigger>
                             </Button.Triggers>
                         </Button>
-                        <Button Text="Response" Style="{DynamicResource ModernTabStyle}"
+                        <Button Text="Response" AutomationId="InspectorResponseTab" Style="{DynamicResource ModernTabStyle}"
                                 Command="{Binding ChooseDirectionCommand}" CommandParameter="Response">
                             <Button.Triggers>
                                 <DataTrigger TargetType="Button" Binding="{Binding Direction}" Value="Response">
@@ -120,7 +120,7 @@
                                 </DataTrigger>
                             </Button.Triggers>
                         </Button>
-                        <Button Text="Body" Style="{DynamicResource ModernTabStyle}"
+                        <Button Text="Body" AutomationId="InspectorBodyTab" Style="{DynamicResource ModernTabStyle}"
                                 Command="{Binding ChooseSectionCommand}" CommandParameter="Body">
                             <Button.Triggers>
                                 <DataTrigger TargetType="Button" Binding="{Binding Section}" Value="Body">

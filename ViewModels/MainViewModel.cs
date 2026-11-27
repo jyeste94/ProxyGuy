@@ -46,16 +46,20 @@ public partial class MainViewModel : ObservableObject
     public bool SupportsSystemProxy => OperatingSystem.IsWindows() && !AppProfile.IsIsolated;
     internal Func<int>? RealizedRows { get; set; }
     internal WorkspaceMetrics? Metrics => _metrics;
+    internal long EvictedRequests => _evicted;
     public event Action? FocusSidebarFilterRequested;
     public event Action? FocusTrafficFilterRequested;
     public event Action<bool>? JumpRequested;
-    public event Action? RequestsAppended;
+    internal event Action<long>? FollowRequested;
     public event Action? RestoreSelectionRequested;
-    internal event Action? ProjectionChanging;
+    internal event Action<bool>? ProjectionChanging;
     internal event Action? ProjectionChanged;
 
     public RequestRows VisibleRequests { get; } = new();
     public bool HasNoVisibleRequests => VisibleRequests.Count == 0;
+    public string EmptyTrafficText => _retained != 0 ? "No requests match the current filters." :
+        !IsListening ? "Start the proxy and point a client to its loopback endpoint." :
+        IsRecording ? "Waiting for traffic from a client configured for this proxy." : "Recording is paused.";
     [ObservableProperty] private RequestItem? currentRequest;
     [ObservableProperty] private DomainEntry? selectedDomain;
     [ObservableProperty] private string? selectedDomainKey;
@@ -72,10 +76,12 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string filterError = "";
     [ObservableProperty] private string searchProgress = "";
     [ObservableProperty] private bool showAdvancedFilters;
+    [NotifyPropertyChangedFor(nameof(EmptyTrafficText))]
     [ObservableProperty] private bool isListening;
     [ObservableProperty] private bool showWorkspaceSettings;
     [ObservableProperty] private bool showWorkspaceTools;
     [ObservableProperty] private string diagnosticsText = "";
+    [NotifyPropertyChangedFor(nameof(EmptyTrafficText))]
     [ObservableProperty] private bool isRecording = true;
     [ObservableProperty] private bool isSystemProxyEnabled;
     [ObservableProperty] private bool takeOverSystemProxy;
@@ -229,6 +235,7 @@ public partial class MainViewModel : ObservableObject
         if (_sessionFileWork != null) await _sessionFileWork;
         _session.Clear();
         SetSelection([]);
+        SetRetainedCount(0);
         VisibleRequests.Reset([], null, new("ID", false), _session.Generation);
         OnPropertyChanged(nameof(HasNoVisibleRequests));
         SelectedDomainKey = null;
@@ -265,11 +272,7 @@ public partial class MainViewModel : ObservableObject
     partial void OnFollowLiveChanged(bool value)
     {
         if (!value) return;
-        if (_order != new TrafficOrder("ID", false))
-        {
-            _order = new("ID", false);
-            QueueFilter(immediate: true);
-        }
+        // Keep the user's chosen order; follow the newest matching ID in that order.
         JumpToLatest();
     }
 
@@ -278,7 +281,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (string.IsNullOrEmpty(column)) return;
         _order = new(column, _order.Column == column && !_order.Descending);
-        if (_order != new TrafficOrder("ID", false)) FollowLive = false;
+        NewRequests = 0;
         QueueFilter(immediate: true);
     }
 
@@ -341,7 +344,6 @@ public partial class MainViewModel : ObservableObject
         var page = Shell.Current?.CurrentPage;
         if (page != null && !await page.DisplayAlert("Delete selected requests?", $"Remove {ids.Count:N0} requests and their bodies.", "Delete", "Cancel")) return;
         _session.Remove(ids);
-        SetSelection([]);
     }
 
     [RelayCommand] private void ShowDomain(DomainEntry? domain) { SelectedSource = "All Traffic"; SelectDomain(domain); }
@@ -449,13 +451,28 @@ public partial class MainViewModel : ObservableObject
 
     internal bool IsProjecting { get; private set; }
 
-    internal void SetSelection(IReadOnlyList<long> selected)
+    internal void SetSelection(IReadOnlyList<long> selected, long? newestSelected = null)
     {
         if (IsProjecting) return;
-        SelectedIds = selected;
-        CurrentRequest = selected.Count != 0 && _session.TryGet(selected[^1], out var current)
-            ? VisibleRequests.Model(current) : null;
+        UpdateSelection(selected, newestSelected ?? CurrentRequest?.Id);
         UpdateStatus();
+    }
+
+    private void UpdateSelection(IReadOnlyList<long> selected, long? preferred)
+    {
+        SelectedIds = selected;
+        if (preferred is long id && selected.Contains(id) && _session.TryGet(id, out var current))
+        {
+            CurrentRequest = VisibleRequests.Model(current);
+            return;
+        }
+        for (var i = selected.Count - 1; i >= 0; i--)
+            if (_session.TryGet(selected[i], out var item))
+            {
+                CurrentRequest = VisibleRequests.Model(item);
+                return;
+            }
+        CurrentRequest = null;
     }
 
     partial void OnCurrentRequestChanged(RequestItem? value)
@@ -692,9 +709,10 @@ public partial class MainViewModel : ObservableObject
         var wasEmpty = HasNoVisibleRequests;
         var selectionChanged = change.Reset;
         var added = 0;
+        long newest = 0;
         try
         {
-            ProjectionChanging?.Invoke();
+            ProjectionChanging?.Invoke(change.Reset);
             if (replacement != null)
                 VisibleRequests.Reset(replacement, orderedLookup, order, change.Generation);
             else
@@ -715,7 +733,11 @@ public partial class MainViewModel : ObservableObject
                     var inserted = VisibleRequests.Upsert(info, out var moved);
                     if (moved && selected.Contains(info.Sequence)) selectionChanged = true;
                     if (!inserted) continue;
-                    if (info.Revision == 0 || info.Sequence > _lastProjectedId) added++;
+                    if (info.Revision == 0 || info.Sequence > _lastProjectedId)
+                    {
+                        newest = Math.Max(newest, info.Sequence);
+                        added++;
+                    }
                     if (_metrics is { } metrics && info.CapturedTimestamp != 0)
                         metrics.Elapsed(WorkspaceMeasure.CaptureToUi, info.CapturedTimestamp);
                 }
@@ -723,7 +745,7 @@ public partial class MainViewModel : ObservableObject
             foreach (var info in change.Changed) _lastProjectedId = Math.Max(_lastProjectedId, info.Sequence);
             if (selectionChanged && SelectedIds.Count != 0)
             {
-                SelectedIds = SelectedIds.Where(id => VisibleRequests.IndexOf(id) >= 0).ToArray();
+                UpdateSelection(SelectedIds.Where(id => VisibleRequests.IndexOf(id) >= 0).ToArray(), CurrentRequest?.Id);
                 RestoreSelectionRequested?.Invoke();
             }
             if (CurrentRequest is { } current)
@@ -733,16 +755,14 @@ public partial class MainViewModel : ObservableObject
             }
             if (HasNoVisibleRequests != wasEmpty) OnPropertyChanged(nameof(HasNoVisibleRequests));
             ApplyDomains(change);
-            _retained = change.Retained;
+            SetRetainedCount(change.Retained);
             _active = change.Active;
             _domainCount = change.DomainCount;
             _evicted = change.Evicted;
             _coalesced = change.Coalesced;
-            if (added > 0)
-            {
-                if (FollowLive && order == new TrafficOrder("ID", false)) RequestsAppended?.Invoke();
-                else NewRequests += added;
-            }
+            if (!FollowLive) NewRequests += added;
+            else if (change.Reset) JumpRequested?.Invoke(true);
+            else if (newest != 0) FollowRequested?.Invoke(newest);
             UpdateStatus();
             LabLifecycle.UiActivity();
         }
@@ -751,6 +771,13 @@ public partial class MainViewModel : ObservableObject
             IsProjecting = false;
             ProjectionChanged?.Invoke();
         }
+    }
+
+    private void SetRetainedCount(int count)
+    {
+        var changed = (_retained == 0) != (count == 0);
+        _retained = count;
+        if (changed) OnPropertyChanged(nameof(EmptyTrafficText));
     }
 
     private void ApplyDomains(TrafficChanges change)
