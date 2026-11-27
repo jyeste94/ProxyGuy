@@ -3,6 +3,7 @@
 ## 2.2.1 — estabilización Windows
 
 - Deltas delegados al ancla de WinUI; una restauración tras reemplazo no puede intervenir sobre una proyección o entrada más reciente. Selección e inspector siguen IDs y mantienen el orden configurado al activar Follow Live.
+- Page Up / Page Down desplazan un viewport real sin reasignar la selección; el portable incluye explícitamente el índice de recursos WinUI.
 - HAR usa el diálogo nativo asociado a la ventana y publica por renombrado tras completar la escritura. Cancelar no cambia el destino.
 - El laboratorio añade geometría e identidad del viewport sin payloads; la documentación distingue el estado de app del resultado del observador. Búsquedas a 100.000 comparadas con oráculos independientes. [Puertas y evidencia](PROXYGUY-2.2.1-QUALITY-REPORT.md).
 
