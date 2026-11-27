@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory=$true)][string]$App,
     [Parameter(Mandatory=$true)][string]$Fixture,
     [string]$PreviousApp,
+    [string]$PreviousDotnetRoot,
     [string]$Screenshot
 )
 $ErrorActionPreference = 'Stop'
@@ -90,9 +91,15 @@ function Stop-App($Process) {
     }
     if ($Process.ExitCode -ne 0) { throw "ProxyGuy exited $($Process.ExitCode)." }
 }
-# Opens the selected validation executable and waits for its workspace.
-function Open-App([string]$Executable = $App) {
-    $script:process = Start-Process -FilePath $Executable -PassThru
+# Opens the selected validation executable with its own runtime root and waits for its workspace.
+function Open-App([string]$Executable = $App, [string]$DotnetRoot) {
+    $oldRoot = $env:DOTNET_ROOT_X64
+    try {
+        if ($DotnetRoot) { $env:DOTNET_ROOT_X64 = $DotnetRoot }
+        $script:process = Start-Process -FilePath $Executable -PassThru
+    } finally {
+        $env:DOTNET_ROOT_X64 = $oldRoot
+    }
     $hwnd = Wait-For 'ProxyGuy window' {
         $process.Refresh()
         if ($process.HasExited) { throw "App exited $($process.ExitCode)." }
@@ -129,7 +136,7 @@ try {
     $portHolder = $null
     if ($PreviousApp) {
         Stop-App $process
-        Open-App $PreviousApp
+        Open-App $PreviousApp $PreviousDotnetRoot
         Click 'Start proxy'
         Wait-For 'previous version fixture CA' { (Test-Path $protected) -and (Test-Path $pem) } | Out-Null
         Stop-App $process
@@ -192,7 +199,7 @@ try {
     Stop-App $process
     $process = $null
     if ($PreviousApp) {
-        Open-App $PreviousApp
+        Open-App $PreviousApp $PreviousDotnetRoot
         Click 'Start proxy'
         Wait-For 'previous version reads upgraded preferences' { (Find-Ui WorkspaceStatus -Id).Current.Name -like "Recording*127.0.0.1:$port*Manual proxy" } | Out-Null
         if ((Get-FileHash $protected -Algorithm SHA256).Hash -ne $previousKey -or (Get-FileHash $pem -Algorithm SHA256).Hash -ne $previousPublic) {

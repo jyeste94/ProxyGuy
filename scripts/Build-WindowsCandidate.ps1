@@ -1,4 +1,4 @@
-# Prepare a framework-dependent, unpackaged candidate. Does not publish or sign it.
+# Prepare an unpackaged candidate: framework-dependent .NET, app-local Windows App SDK.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
@@ -32,7 +32,7 @@ $executable = Join-Path $app 'ProxyGuy.exe'
 if (!(Test-Path -LiteralPath $executable) -or (Test-Path -LiteralPath (Join-Path $app 'ProxyGuy.Validation'))) {
     throw 'Candidate is missing ProxyGuy.exe or contains a validation marker.'
 }
-foreach ($resource in 'ProxyGuy.pri','Microsoft.UI.Xaml.Controls.pri','appicon.ico') {
+foreach ($resource in 'ProxyGuy.pri','Microsoft.UI.Xaml.Controls.pri','appicon.ico','Microsoft.WindowsAppRuntime.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $app $resource) -PathType Leaf)) {
         throw "Candidate is missing Windows resource: $resource."
     }
@@ -66,7 +66,8 @@ $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant(
 Set-Content -LiteralPath "$zip.sha256" -Encoding ASCII -Value "$sha  $([IO.Path]::GetFileName($zip))"
 Set-Content -LiteralPath (Join-Path $out 'README.txt') -Encoding UTF8 -Value @"
 ProxyGuy $($info.ProductVersion) - internal Windows x64 candidate, not a public release.
-Requires a supported Windows release, .NET 11 Runtime x64 and Windows App Runtime 2.7 x64.
+Requires a supported Windows release and .NET 11 Runtime x64. Windows App SDK 2.7 ships app-local.
+Clean-machine startup and any additional Windows prerequisites still require validation.
 Verify the ZIP SHA-256; extract all files into an empty directory, then compare with the inventory.
 Run ProxyGuy.exe from the extracted folder. Use Tools > Test local proxy for authorized loopback traffic.
 Do not enable system proxy takeover or install trust for the initial smoke test.
