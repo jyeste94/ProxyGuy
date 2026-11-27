@@ -122,12 +122,12 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         }
         if (args.InRecycleQueue)
         {
-            Native.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, "");
+            if (IdentifyRows) Native.Automation.AutomationProperties.SetAutomationId(args.ItemContainer, "");
             if (_active.Remove(host, out var recycled)) Release(recycled);
             return;
         }
         if (_rows is not { } rows || args.Item is not long id || rows.IndexOf(id) is var index && index < 0) return;
-        EnsurePanel();
+        if (_panel is null) EnsurePanel();
         if (host.Tag is not RowHost slot)
         {
             var sampled = StartRowSample(ref _lastRowCreate);
@@ -140,8 +140,9 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         }
         if (slot.Model?.Id != id)
         {
-            Native.Automation.AutomationProperties.SetAutomationId(args.ItemContainer,
-                "TrafficRow-" + id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (IdentifyRows)
+                Native.Automation.AutomationProperties.SetAutomationId(args.ItemContainer,
+                    "TrafficRow-" + id.ToString(System.Globalization.CultureInfo.InvariantCulture));
             var sampled = StartRowSample(ref _lastRowRebind);
             Release(slot);
             var model = rows.ModelAt(index);
@@ -153,6 +154,8 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         _active[host] = slot;
         args.Handled = true;
     }
+
+    private bool IdentifyRows => VirtualView.BindingContext is MainViewModel { Metrics.Viewport: not null };
 
     private long StartRowSample(ref long last)
     {
