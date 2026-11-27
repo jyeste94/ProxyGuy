@@ -1,4 +1,5 @@
 using System.Net;
+using System.IO.Compression;
 using System.Net.Http.Json;
 using System.Net.Security;
 using System.Security.Cryptography;
@@ -10,11 +11,12 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 
 if (args is ["origin", var manifest]) await RunOrigin(manifest);
+else if (args is ["manual-origin", var manualManifest]) await RunOrigin(manualManifest, manual: true);
 else if (args is [var mode, var input, var publicProxyRoot, var port] && mode is "captured" or "opaque")
     await RunClient(mode, input, publicProxyRoot, int.Parse(port));
-else throw new ArgumentException("Use origin <manifest> or captured|opaque <manifest> <ProxyGuy PEM> <proxy port>.");
+else throw new ArgumentException("Use origin|manual-origin <manifest> or captured|opaque <manifest> <ProxyGuy PEM> <proxy port>.");
 
-static async Task RunOrigin(string manifest)
+static async Task RunOrigin(string manifest, bool manual = false)
 {
     var now = DateTimeOffset.UtcNow;
     using var rootKey = RSA.Create(2048);
@@ -35,11 +37,34 @@ static async Task RunOrigin(string manifest)
                 listener.Protocols = HttpProtocols.Http1;
                 listener.UseHttps(leaf);
             });
+        if (manual) kestrel.Listen(IPAddress.Loopback, 0, listener => listener.Protocols = HttpProtocols.Http1);
     });
     await using var app = builder.Build();
     var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var large = manual ? JsonSerializer.SerializeToUtf8Bytes(new { preview = "proxyguy-large-json", data = new string('a', 2 * 1024 * 1024) }, json) : [];
     app.Run(async context =>
     {
+        var path = context.Request.Path.Value;
+        if (manual)
+        {
+            switch (path)
+            {
+                case "/acceptance/large":
+                    context.Response.ContentType = "application/json";
+                    context.Response.ContentLength = large.Length;
+                    await context.Response.Body.WriteAsync(large, context.RequestAborted);
+                    return;
+                case "/acceptance/error":
+                    context.Response.StatusCode = 503;
+                    break;
+                case "/acceptance/empty":
+                    context.Response.StatusCode = 204;
+                    return;
+                case "/acceptance/pending":
+                    await Task.Delay(1200, context.RequestAborted);
+                    break;
+            }
+        }
         using var read = new StreamReader(context.Request.Body);
         var text = await read.ReadToEndAsync(context.RequestAborted);
         context.Response.Headers.Append("X-TLS-Origin", "first");
@@ -47,13 +72,27 @@ static async Task RunOrigin(string manifest)
         var body = JsonSerializer.SerializeToUtf8Bytes(new OriginReply(context.Request.Method,
             context.Request.Headers["X-TLS-Client"].ToString(), text, context.Connection.Id), json);
         context.Response.ContentType = "application/json";
+        if (manual && path == "/acceptance/gzip")
+        {
+            context.Response.Headers.ContentEncoding = "gzip";
+            await using var gzip = new GZipStream(context.Response.Body, CompressionLevel.Fastest, leaveOpen: true);
+            await gzip.WriteAsync(body, context.RequestAborted);
+            return;
+        }
         context.Response.ContentLength = body.Length;
         await context.Response.Body.WriteAsync(body, context.RequestAborted);
     });
     await app.StartAsync();
     var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses;
-    var ports = addresses.Select(address => new Uri(address).Port).ToArray();
-    var output = new OriginManifest(root.RawData, ports[0], ports[1], ports[2]);
+    var urls = addresses.Select(static address => new Uri(address)).ToArray();
+    var ports = urls.Where(static address => address.Scheme == "https").Select(static address => address.Port).ToArray();
+    var output = new OriginManifest(root.RawData, ports[0], ports[1], ports[2],
+        urls.FirstOrDefault(static address => address.Scheme == "http")?.Port);
+    if (manual)
+    {
+        await File.WriteAllBytesAsync(manifest + ".origin.cer", root.RawData);
+        Console.WriteLine($"HTTP 127.0.0.1:{output.Http}; HTTPS localhost:{output.Valid}; origin public CA: {manifest}.origin.cer");
+    }
     await File.WriteAllTextAsync(manifest + ".tmp", JsonSerializer.Serialize(output));
     File.Move(manifest + ".tmp", manifest);
     await app.WaitForShutdownAsync();
@@ -153,5 +192,5 @@ static void Check(bool condition, string message)
     if (!condition) throw new InvalidDataException(message);
 }
 
-sealed record OriginManifest(byte[] Root, int Valid, int Expired, int WrongName);
+sealed record OriginManifest(byte[] Root, int Valid, int Expired, int WrongName, int? Http);
 sealed record OriginReply(string Method, string Header, string Text, string Connection);
