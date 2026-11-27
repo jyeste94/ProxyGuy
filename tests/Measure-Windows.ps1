@@ -64,7 +64,8 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw 'OutputDirectory must not a
 $out = (New-Item -ItemType Directory -Path ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))).FullName
 $profileDirectory = [IO.Directory]::CreateDirectory((Join-Path $out 'profile')).FullName
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-$settingsJson = @{ Version = 1; Workspace = @{ Port = $ProxyPort; RetentionLimit = $retentionLimit; TakeOverSystemProxy = $false; Theme = 'Light' } } |
+$memoryBudget = if ($InteractionSweep) { 192 } else { 128 }
+$settingsJson = @{ Version = 1; Workspace = @{ Port = $ProxyPort; RetentionLimit = $retentionLimit; MemoryBudgetMb = $memoryBudget; TakeOverSystemProxy = $false; Theme = 'Light' } } |
     ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $profileDirectory 'settings.json'), $settingsJson, $utf8)
 $metrics = Join-Path $out 'app-metrics.jsonl'
@@ -1013,7 +1014,8 @@ function Invoke-InteractionSweep {
     foreach ($size in $sizes) {
         if ($workloads.Count) { Clear-Traffic }
         $prefill = if ($size -eq 100000) { 105000 } else { $size }
-        Invoke-Scenario "sweep-fill-$size" 500 ([int]($prefill / 500)) { }
+        $prefillRate = if ($size -eq 100000) { 350 } else { 500 }
+        Invoke-Scenario "sweep-fill-$size" $prefillRate ([int]($prefill / $prefillRate)) { }
         $summary.sweepCheckpoints["$size"] = Wait-Observed "actual $size retained rows before interaction load" { Get-RetentionLabel $size } 15000
         Invoke-Scenario "mix-sweep-$size" 100 40 {
             New-MeasuredAction 'follow-live-then-manual-wheel' 3 { Measure-FollowLive }
