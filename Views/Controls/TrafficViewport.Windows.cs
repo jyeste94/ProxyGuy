@@ -274,6 +274,17 @@ internal sealed class TrafficViewportHandler : ViewHandler<TrafficViewport, Cont
         if (e.Key is Windows.System.VirtualKey.Up or Windows.System.VirtualKey.Down or Windows.System.VirtualKey.Home or
             Windows.System.VirtualKey.End or Windows.System.VirtualKey.PageUp or Windows.System.VirtualKey.PageDown)
             UserInput();
+
+        if (e.Key is not (Windows.System.VirtualKey.PageUp or Windows.System.VirtualKey.PageDown) ||
+            _scroll is not { } scroll || scroll.ViewportHeight <= 0) return;
+
+        // ListView's page keys can move focus within realized rows without moving the viewport.
+        // Treat a page as geometry, not as a change to the selected exchange.
+        var offset = scroll.VerticalOffset;
+        var delta = e.Key == Windows.System.VirtualKey.PageUp ? -scroll.ViewportHeight : scroll.ViewportHeight;
+        var target = Math.Clamp(offset + delta, 0, scroll.ScrollableHeight);
+        if (Math.Abs(target - offset) > .5)
+            e.Handled = scroll.ChangeView(null, target, null, disableAnimation: true);
     }
 
     private void ViewChanging(object? sender, Controls.ScrollViewerViewChangingEventArgs e)
