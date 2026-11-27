@@ -10,7 +10,7 @@ Reproducir el [build bloqueado](DOTNET-MIGRATION.md), revisar la [auditoría](DE
 
 ## 2.2.1 - candidato interno, no release pública
 
-Consulta el [informe 2.2.1](PROXYGUY-2.2.1-QUALITY-REPORT.md) antes de empaquetar. El resultado de laboratorio solo se usa para comprobar comportamiento; no equivale a un ZIP de producción ni a una instalación limpia.
+Consulta el [informe 2.2.1](PROXYGUY-2.2.1-QUALITY-REPORT.md) antes de empaquetar. Para el comando histórico usa el [worktree 2.2.1](DOTNET-MIGRATION.md), no los scripts de 2.3. El resultado de laboratorio solo se usa para comprobar comportamiento; no equivale a un ZIP de producción ni a una instalación limpia.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Build-WindowsCandidate.ps1 `
