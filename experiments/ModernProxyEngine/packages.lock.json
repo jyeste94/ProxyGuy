@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net11.0": {
+      "Titanium.Web.Proxy": {
+        "type": "Direct",
+        "requested": "[8.0.8, )",
+        "resolved": "8.0.8",
+        "contentHash": "h9YSzft6fFLL3LxBt3beiyNoYnn4/e3T8kticMeIRSFHEriAmgp6qAqEDdXj9hi7J8CH52uT1Xz/8iG6UT4LEg==",
+        "dependencies": {
+          "BouncyCastle.Cryptography": "2.6.2",
+          "Titanium.Web.Proxy.Abstractions": "8.0.8"
+        }
+      },
+      "BouncyCastle.Cryptography": {
+        "type": "Transitive",
+        "resolved": "2.6.2",
+        "contentHash": "7oWOcvnntmMKNzDLsdxAYqApt+AjpRpP2CShjMfIa3umZ42UQMvH0tl1qAliYPNYO6vTdcGMqnRrCPmsfzTI1w=="
+      },
+      "Titanium.Web.Proxy.Abstractions": {
+        "type": "Transitive",
+        "resolved": "8.0.8",
+        "contentHash": "VkYnpu6b/IgOUx2B2GLNvDRpLHHQc2h/RcxS7xzmNf7vFpTVRy/wS9ePi6vc9JEn+vJKXlXVwGsMSxP97ezRAA=="
+      }
+    }
+  }
+}
