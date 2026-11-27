@@ -29,8 +29,28 @@ $executable = Join-Path $app 'ProxyGuy.exe'
 if (!(Test-Path -LiteralPath $executable) -or (Test-Path -LiteralPath (Join-Path $app 'ProxyGuy.Validation'))) {
     throw 'Candidate is missing ProxyGuy.exe or contains a validation marker.'
 }
-$version = (Get-Item -LiteralPath $executable).VersionInfo.ProductVersion.Split('+')[0]
-$zip = Join-Path $out "ProxyGuy-$version-win-x64.zip"
+$files = Get-ChildItem -LiteralPath $app -Recurse -Force -File | Sort-Object FullName
+foreach ($file in $files) {
+    if ($file.Name -in 'ProxyGuy.Validation','settings.json','rootCert.protected','system-proxy-lease.json' -or
+        $file.Extension -in '.har','.dmp','.etl','.nettrace','.pfx','.p12','.key','.pem','.log') {
+        throw "Unexpected private or lab artifact in portable: $($file.Name)"
+    }
+}
+$info = (Get-Item -LiteralPath $executable).VersionInfo
+$version = $info.ProductVersion.Split('+')[0]
+if ($version -notmatch '^\d+\.\d+\.\d+$' -or $info.FileVersion -ne "$version.0") {
+    throw "Executable file version is inconsistent with product version: $($info.FileVersion) / $($info.ProductVersion)"
+}
+$name = "ProxyGuy-$version-win-x64"
+$inventory = foreach ($file in $files) {
+    [pscustomobject]@{
+        Path = $file.FullName.Substring($app.Length + 1).Replace('\','/')
+        Bytes = $file.Length
+        SHA256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+}
+$inventory | Export-Csv -LiteralPath (Join-Path $out "$name.inventory.csv") -NoTypeInformation -Encoding UTF8
+$zip = Join-Path $out "$name.zip"
 Compress-Archive -Path "$app\*" -DestinationPath $zip -CompressionLevel Optimal
 $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath "$zip.sha256" -Encoding ASCII -Value "$sha  $([IO.Path]::GetFileName($zip))"
