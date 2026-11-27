@@ -39,6 +39,16 @@
     <GenerateAppxPackageOnBuild>false</GenerateAppxPackageOnBuild>
     <EnableMsixTooling>false</EnableMsixTooling>
   </PropertyGroup>
+  <Target Name="IncludeWinUiResourcesInPortable" AfterTargets="ComputeFilesToPublish"
+          Condition="'$(WindowsPackageType)' == 'None' and '$(TargetPlatformIdentifier)' == 'windows'">
+    <Error Condition="!Exists('$(TargetDir)$(AssemblyName).pri')" Text="The generated WinUI resource index is missing." />
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(TargetDir)$(AssemblyName).pri">
+        <RelativePath>$(AssemblyName).pri</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
   <PropertyGroup>
     <EnableResizetizerWorkerConcurrency>false</EnableResizetizerWorkerConcurrency>
   </PropertyGroup>

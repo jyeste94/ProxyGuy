@@ -29,10 +29,15 @@ $executable = Join-Path $app 'ProxyGuy.exe'
 if (!(Test-Path -LiteralPath $executable) -or (Test-Path -LiteralPath (Join-Path $app 'ProxyGuy.Validation'))) {
     throw 'Candidate is missing ProxyGuy.exe or contains a validation marker.'
 }
+foreach ($resource in 'ProxyGuy.pri','Microsoft.UI.Xaml.Controls.pri','appicon.ico') {
+    if (!(Test-Path -LiteralPath (Join-Path $app $resource) -PathType Leaf)) {
+        throw "Candidate is missing Windows resource: $resource."
+    }
+}
 $files = Get-ChildItem -LiteralPath $app -Recurse -Force -File | Sort-Object FullName
 foreach ($file in $files) {
-    if ($file.Name -in 'ProxyGuy.Validation','settings.json','rootCert.protected','system-proxy-lease.json' -or
-        $file.Extension -in '.har','.dmp','.etl','.nettrace','.pfx','.p12','.key','.pem','.log') {
+    if ($file.Name -in 'ProxyGuy.Validation','settings.json','rootCert.protected','.rootCert.lock','system-proxy-lease.json','crash_log.txt' -or
+        $file.Extension -in '.har','.pgsession','.dmp','.etl','.nettrace','.pfx','.p12','.key','.pem','.log','.jsonl') {
         throw "Unexpected private or lab artifact in portable: $($file.Name)"
     }
 }
@@ -51,7 +56,8 @@ $inventory = foreach ($file in $files) {
 }
 $inventory | Export-Csv -LiteralPath (Join-Path $out "$name.inventory.csv") -NoTypeInformation -Encoding UTF8
 $zip = Join-Path $out "$name.zip"
-Compress-Archive -Path "$app\*" -DestinationPath $zip -CompressionLevel Optimal
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($app, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
 $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath "$zip.sha256" -Encoding ASCII -Value "$sha  $([IO.Path]::GetFileName($zip))"
 Write-Output "$zip`nSHA-256 $sha"
