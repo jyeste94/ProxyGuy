@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -20,8 +21,11 @@ switch (args)
     case ["sample", var log, var exitMarker, .. var processes] when processes.Length != 0:
         await SampleProcesses(log, exitMarker, processes);
         break;
+    case ["verify-har", var harPath, var originPath]:
+        Console.WriteLine(VerifyHar(harPath, originPath));
+        break;
     default:
-        Console.Error.WriteLine("Commands: origin <directory> | load <directory> <originJson> <proxyPort> <scenario> <rate> <seconds> <runId> <abortEvent> <app> <runner> | watch <directory> <runId> <abortEvent> <port> <app> <runner> <origin> | sample <csv> <exitMarker> <role:pid:startUtcTicks|role:self>...");
+        Console.Error.WriteLine("Commands: origin <directory> | load <directory> <originJson> <proxyPort> <scenario> <rate> <seconds> <runId> <abortEvent> <app> <runner> | watch <directory> <runId> <abortEvent> <port> <app> <runner> <origin> | sample <csv> <exitMarker> <role:pid:startUtcTicks|role:self>... | verify-har <file> <originJson>");
         return 2;
 }
 return 0;
@@ -38,16 +42,95 @@ static async Task RunOrigin(string directory)
     });
     await using var app = builder.Build();
     var arrivals = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
-    app.MapGet("/measure/{scenario}/{sequence:int}", (HttpContext context, string scenario) =>
+    app.MapGet("/measure/{scenario}/{sequence:int}", async (HttpContext context, string scenario, int sequence) =>
     {
         arrivals.AddOrUpdate(scenario, 1, static (_, count) => count + 1);
-        return Results.Text(JsonBody(context.Request.Path.Value!), "application/json");
+        var path = context.Request.Path.Value!;
+        if (!scenario.StartsWith("mix-", StringComparison.Ordinal)) return Results.Text(JsonBody(path), "application/json");
+        return await MixedResponse(context, path, sequence);
     });
     app.MapGet("/__measure_counts/{scenario}", (string scenario) => arrivals.GetValueOrDefault(scenario));
     await app.StartAsync();
     using var process = Process.GetCurrentProcess();
     WriteJson(Path.Combine(directory, "origin.json"), new Origin(app.Urls.Order().ToArray(), process.Id, Identity.StartUtc(process)));
     await app.WaitForShutdownAsync();
+}
+
+static async Task<IResult> MixedResponse(HttpContext context, string path, int sequence)
+{
+    var body = JsonBody(path);
+    switch (sequence % 16)
+    {
+        case 0:
+            await Task.Delay(path == "/measure/mix-selection-pending/0" ? 5000 : 1250, context.RequestAborted);
+            break;
+        case 1:
+            return Results.NoContent();
+        case 2:
+            return Results.Text(body, "application/json", statusCode: 503);
+        case 3:
+            using (var output = new MemoryStream())
+            {
+                using (var gzip = new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true))
+                    gzip.Write(Encoding.UTF8.GetBytes(body));
+                context.Response.Headers.ContentEncoding = "gzip";
+                return Results.Bytes(output.ToArray(), "application/json");
+            }
+        case 4:
+            return Results.Text(string.Concat(body.AsSpan(0, body.Length - 1), ",\"data\":\"", new string('x', 64 * 1024), "\"}"), "application/json");
+        case 5:
+            context.Response.Headers.Append("X-ProxyGuy-Fixture", "alpha");
+            context.Response.Headers.Append("X-ProxyGuy-Fixture", "beta");
+            break;
+    }
+    return Results.Text(body, "application/json");
+}
+
+static async Task<string> ValidateMixedResponse(HttpResponseMessage response, string path, int sequence, CancellationToken token)
+{
+    var variant = sequence % 16;
+    var expectedStatus = variant switch { 1 => 204, 2 => 503, _ => 200 };
+    if ((int)response.StatusCode != expectedStatus) return "unexpected-fixture-status";
+    if (variant == 1) return (await response.Content.ReadAsByteArrayAsync(token)).Length == 0 ? "ok" : "unexpected-fixture-body";
+    var expected = JsonBody(path);
+    if (variant == 3)
+    {
+        if (!response.Content.Headers.ContentEncoding.Contains("gzip")) return "missing-fixture-encoding";
+        await using var body = await response.Content.ReadAsStreamAsync(token);
+        await using var gzip = new GZipStream(body, CompressionMode.Decompress);
+        using var text = new StreamReader(gzip);
+        return string.Equals(await text.ReadToEndAsync(token), expected, StringComparison.Ordinal) ? "ok" : "wrong-body";
+    }
+    if (variant == 5 && (!response.Headers.TryGetValues("X-ProxyGuy-Fixture", out var headers) ||
+            !headers.SelectMany(value => value.Split(',', StringSplitOptions.TrimEntries)).SequenceEqual(["alpha", "beta"])))
+        return "missing-fixture-headers";
+    var content = await response.Content.ReadAsStringAsync(token);
+    if (variant != 4) return string.Equals(content, expected, StringComparison.Ordinal) ? "ok" : "wrong-body";
+    var prefix = expected[..^1] + ",\"data\":\"";
+    return content.Length == prefix.Length + 64 * 1024 + 2 && content.StartsWith(prefix, StringComparison.Ordinal) &&
+        content.EndsWith("\"}", StringComparison.Ordinal) && content.AsSpan(prefix.Length, 64 * 1024).IndexOfAnyExcept('x') < 0
+        ? "ok" : "wrong-fixture-large-body";
+}
+
+static int VerifyHar(string path, string originPath)
+{
+    var origin = JsonSerializer.Deserialize<Origin>(File.ReadAllText(originPath), JsonOptions.Default)!;
+    using var stream = File.OpenRead(path);
+    using var document = JsonDocument.Parse(stream);
+    var log = document.RootElement.GetProperty("log");
+    var entries = log.GetProperty("entries");
+    if (log.GetProperty("version").GetString() != "1.2" || entries.GetArrayLength() == 0)
+        throw new InvalidDataException("The captured HAR is not a populated HAR 1.2 document.");
+    foreach (var entry in entries.EnumerateArray())
+    {
+        var request = entry.GetProperty("request");
+        if (request.GetProperty("method").GetString() != "GET" ||
+            !Uri.TryCreate(request.GetProperty("url").GetString(), UriKind.Absolute, out var uri) ||
+            !origin.Urls.Contains(uri.GetLeftPart(UriPartial.Authority), StringComparer.Ordinal) ||
+            !uri.AbsolutePath.StartsWith("/measure/", StringComparison.Ordinal))
+            throw new InvalidDataException("The HAR includes a request outside the controlled fixture.");
+    }
+    return entries.GetArrayLength();
 }
 
 static int RunGuardedLoad(string directory, string originPath, int proxyPort, string scenario, int rate, int seconds,
@@ -80,6 +163,7 @@ static async Task<int> RunLoad(string directory, string originPath, int proxyPor
     var origin = JsonSerializer.Deserialize<Origin>(File.ReadAllText(originPath), JsonOptions.Default)!;
     if (origin.Urls.Length != 2 || origin.Urls.Any(url => new Uri(url) is not { Scheme: "http", Host: "127.0.0.1" }))
         throw new ArgumentException("Both target authorities must be IPv4 loopback HTTP listeners.");
+    var mixed = scenario.StartsWith("mix-", StringComparison.Ordinal);
     const int capacity = 512;
     using var client = new HttpClient(new SocketsHttpHandler
     {
@@ -176,6 +260,7 @@ static async Task<int> RunLoad(string directory, string originPath, int proxyPor
     WriteJson(Path.Combine(directory, "summary.json"), new
     {
         scenario, runId, targetRequestsPerSecond = rate, requestedSeconds = seconds, planned, started = starts.Length,
+        fixture = mixed ? "mixed" : "json",
         validWindow = abortReason is null, abortReason,
         scheduledBeforeStop = visited, rawRequestRows = written,
         startedInWindow = issuedInWindow, startedPerWindowSecond = (double)issuedInWindow / seconds,
@@ -224,12 +309,14 @@ static async Task<int> RunLoad(string directory, string originPath, int proxyPor
         {
             using var response = await client.GetAsync(uri, abort.Token).ConfigureAwait(false);
             samples[sequence].Status = (int)response.StatusCode;
-            samples[sequence].Outcome = response.StatusCode != HttpStatusCode.OK ? "http-error" :
-                string.Equals(await response.Content.ReadAsStringAsync(abort.Token).ConfigureAwait(false), JsonBody(path), StringComparison.Ordinal)
+            samples[sequence].Outcome = mixed ? await ValidateMixedResponse(response, path, sequence, abort.Token).ConfigureAwait(false)
+                : response.StatusCode != HttpStatusCode.OK ? "http-error"
+                : string.Equals(await response.Content.ReadAsStringAsync(abort.Token).ConfigureAwait(false), JsonBody(path), StringComparison.Ordinal)
                     ? "ok" : "wrong-body";
         }
         catch (OperationCanceledException) { samples[sequence].Outcome = "timeout-or-canceled"; }
         catch (HttpRequestException error) { samples[sequence].Outcome = "transport-" + error.HttpRequestError; }
+        catch (InvalidDataException) { samples[sequence].Outcome = "invalid-fixture-encoding"; }
         finally
         {
             Volatile.Write(ref samples[sequence].Completed, Stopwatch.GetTimestamp());
