@@ -9,13 +9,16 @@ namespace ProxyGuy;
 public partial class App : Application
 {
     private readonly MainViewModel _workspace;
+    private readonly AppShell _shell;
 
+    /// <summary>Initializes application resources and resolves the shared workspace and shell.</summary>
+    /// <param name="services">Application service provider.</param>
     public App(IServiceProvider services)
     {
         LabLifecycle.Start();
         InitializeComponent();
         _workspace = services.GetRequiredService<MainViewModel>();
-        MainPage = services.GetRequiredService<AppShell>();
+        _shell = services.GetRequiredService<AppShell>();
     }
 
     protected override async void OnSleep()
@@ -25,9 +28,12 @@ public partial class App : Application
         await PersistenceService.SaveAsync();
     }
 
+    /// <summary>Creates the workspace window and registers platform-specific shutdown handling.</summary>
+    /// <param name="activationState">Activation context supplied by MAUI.</param>
+    /// <returns>The window that hosts the workspace shell.</returns>
     protected override Window CreateWindow(IActivationState? activationState)
     {
-        var window = base.CreateWindow(activationState);
+        var window = new Window(_shell);
         var diagnostics = LabLifecycle.IsEnabled;
         ulong windowId = 0;
         if (diagnostics)

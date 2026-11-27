@@ -1,10 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <!-- Default to desktop target on each host OS to avoid forcing mobile workloads. -->
-    <TargetFrameworks>net8.0-maccatalyst</TargetFrameworks>
-    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">net8.0-windows10.0.19041.0</TargetFrameworks>
+    <TargetFrameworks>net11.0-maccatalyst</TargetFrameworks>
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">net11.0-windows10.0.19041.0</TargetFrameworks>
     <BuildMobileTargets Condition="'$(BuildMobileTargets)' == ''">false</BuildMobileTargets>
-    <TargetFrameworks Condition="'$(BuildMobileTargets)' == 'true'">$(TargetFrameworks);net8.0-android;net8.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(BuildMobileTargets)' == 'true'">$(TargetFrameworks);net11.0-android;net11.0-ios</TargetFrameworks>
+    <NuGetLockFilePath Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(BuildMobileTargets)' != 'true'">packages.windows.lock.json</NuGetLockFilePath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj_stable\**;artifacts\**</DefaultItemExcludes>
     <OutputType>Exe</OutputType>
     <RootNamespace>ProxyGuy</RootNamespace>
@@ -14,14 +15,14 @@
     <Nullable>enable</Nullable>
     <ApplicationTitle>ProxyGuy</ApplicationTitle>
     <ApplicationId>com.companyname.proxyguymaui</ApplicationId>
-    <ApplicationDisplayVersion>2.2.1</ApplicationDisplayVersion>
-    <ApplicationVersion>221</ApplicationVersion>
+    <ApplicationDisplayVersion>2.3.0</ApplicationDisplayVersion>
+    <ApplicationVersion>230</ApplicationVersion>
     <Version>$(ApplicationDisplayVersion)</Version>
     <AssemblyVersion>$(ApplicationDisplayVersion).0</AssemblyVersion>
     <FileVersion>$(AssemblyVersion)</FileVersion>
-    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">11.0</SupportedOSPlatformVersion>
-    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">13.1</SupportedOSPlatformVersion>
-    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">21.0</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">18.2</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">18.2</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
     <TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
   </PropertyGroup>
@@ -31,11 +32,9 @@
   <Target Name="MarkProxyGuyValidationBuild" AfterTargets="Build" Condition="'$(ProxyGuyValidation)' == 'true'">
     <WriteLinesToFile File="$(TargetDir)ProxyGuy.Validation" Lines="local-only-v1" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-windows10.0.19041.0'">
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
     <WindowsPackageType>None</WindowsPackageType>
-    <RuntimeIdentifier>win10-x64</RuntimeIdentifier>
-    <RuntimeIdentifiers>win10-x64</RuntimeIdentifiers>
-    <UseExactRuntimeIdentifier>true</UseExactRuntimeIdentifier>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <GenerateAppxPackageOnBuild>false</GenerateAppxPackageOnBuild>
     <EnableMsixTooling>false</EnableMsixTooling>
   </PropertyGroup>
@@ -61,14 +60,15 @@
     <MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="CommunityToolkit.Maui" Version="8.0.1" />
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
-    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
-    <PackageReference Include="Microsoft.Maui.Controls.Compatibility" Version="$(MauiVersion)" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="8.0.1" />
+    <PackageReference Include="CommunityToolkit.Maui" Version="17.0.0" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="11.0.10" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0"
+                      Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="11.0.0" />
     <PackageReference Include="Titanium.Web.Proxy" Version="3.1.1397" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="tests\**\*.cs" />
+    <Compile Remove="tests\**\*.cs;experiments\**\*.cs" />
   </ItemGroup>
 </Project>

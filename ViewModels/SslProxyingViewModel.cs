@@ -31,6 +31,9 @@ public partial class SslProxyingViewModel : ObservableObject
         RuleFeedback = string.Empty;
     }
 
+    /// <summary>Prompts for a public origin CA and confirms its fingerprint before assigning exact-host trust.</summary>
+    /// <param name="rule">Exact host rule to update.</param>
+    /// <returns>A task that completes when the import or cancellation finishes.</returns>
     [RelayCommand]
     private async Task SetOriginRootAsync(SslRule? rule)
     {
@@ -54,9 +57,9 @@ public partial class SslProxyingViewModel : ObservableObject
                 return;
             }
 
-            using var certificate = new X509Certificate2(root);
+            using var certificate = X509CertificateLoader.LoadCertificate(root);
             var fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
-            if (!await page.DisplayAlert("Trust this origin CA for one host?",
+            if (!await page.DisplayAlertAsync("Trust this origin CA for one host?",
                     $"{rule.HostPattern}\nSHA-256: {fingerprint}\nApplies only to new upstream TLS connections in ProxyGuy. Does not change the system trust store.", "Trust for host", "Cancel"))
                 return;
             if (SslManager.Instance.SetOriginRoot(rule, root))

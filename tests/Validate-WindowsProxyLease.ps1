@@ -1,4 +1,4 @@
-# Windows .NET 8 SDK only; no WinUI, certificate trust, Internet Settings writes or WinINet broadcast.
+# Windows .NET 11 SDK only; no WinUI, certificate trust, Internet Settings writes or WinINet broadcast.
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'This validation requires Windows.' }
 

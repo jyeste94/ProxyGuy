@@ -109,10 +109,12 @@ public static class CertificateHelper
         }
     }
 
+    /// <summary>Loads a public copy of the active root certificate.</summary>
+    /// <returns>The public certificate, or null when no root is active.</returns>
     internal static X509Certificate2? GetPublicCertificate()
     {
         var der = Volatile.Read(ref _publicCertificate);
-        return der is null ? null : new X509Certificate2(der);
+        return der is null ? null : X509CertificateLoader.LoadCertificate(der);
     }
 
     internal static string GetFingerprint(X509Certificate2 certificate) =>
@@ -221,13 +223,17 @@ public static class CertificateHelper
         return request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(825));
     }
 
+    /// <summary>Imports and validates an existing root without persisting the private key through the loader.</summary>
+    /// <param name="pfx">Decrypted PKCS#12 contents.</param>
+    /// <param name="password">PKCS#12 password.</param>
+    /// <returns>The validated RSA root with its private key.</returns>
     private static X509Certificate2 ImportRoot(byte[] pfx, string password)
     {
         var flags = X509KeyStorageFlags.EphemeralKeySet;
         if (OperatingSystem.IsWindows())
             flags |= X509KeyStorageFlags.Exportable;
 
-        var certificate = new X509Certificate2(pfx, password, flags);
+        var certificate = X509CertificateLoader.LoadPkcs12(pfx, password, flags);
         try
         {
             using var key = certificate.GetRSAPrivateKey();
@@ -430,6 +436,10 @@ public static class CertificateHelper
 
         public void Clear() { }
 
+        /// <summary>Signs a short-lived leaf for the requested DNS name or IP address without caching it on disk.</summary>
+        /// <param name="subjectName">Name supplied by Titanium for the leaf.</param>
+        /// <param name="storageFlags">Titanium key-storage flags; ProxyGuy selects the platform-specific flags.</param>
+        /// <returns>The signed leaf and its private key.</returns>
         public X509Certificate2? LoadCertificate(string subjectName, X509KeyStorageFlags storageFlags)
         {
             var root = SigningRoot ?? throw new InvalidOperationException("The protected root CA is unavailable.");
@@ -469,7 +479,7 @@ public static class CertificateHelper
             // DefaultKeySet creates a temporary user-key container; do not request PersistKeySet.
             var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             var pfx = signed.Export(X509ContentType.Pkcs12, password);
-            try { return new X509Certificate2(pfx, password, X509KeyStorageFlags.UserKeySet); }
+            try { return X509CertificateLoader.LoadPkcs12(pfx, password, X509KeyStorageFlags.UserKeySet); }
             finally { CryptographicOperations.ZeroMemory(pfx); }
         }
     }

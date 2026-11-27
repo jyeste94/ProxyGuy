@@ -98,6 +98,13 @@ static async Task RunOrigin(string manifest, bool manual = false)
     await app.WaitForShutdownAsync();
 }
 
+/// <summary>Creates a TLS server certificate signed by the fixture root.</summary>
+/// <param name="issuer">Fixture root with its private key.</param>
+/// <param name="name">DNS name to put in the certificate.</param>
+/// <param name="start">Start of certificate validity.</param>
+/// <param name="end">End of certificate validity.</param>
+/// <param name="includeLoopbackIp">Whether to include the IPv4 loopback address.</param>
+/// <returns>The server certificate with its private key.</returns>
 static X509Certificate2 CreateLeaf(X509Certificate2 issuer, string name, DateTimeOffset start, DateTimeOffset end, bool includeLoopbackIp = false)
 {
     using var key = RSA.Create(2048);
@@ -116,14 +123,20 @@ static X509Certificate2 CreateLeaf(X509Certificate2 issuer, string name, DateTim
     if (!OperatingSystem.IsWindows()) return new X509Certificate2(signed);
     var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     var pkcs12 = signed.Export(X509ContentType.Pkcs12, password);
-    try { return new X509Certificate2(pkcs12, password, X509KeyStorageFlags.UserKeySet); }
+    try { return X509CertificateLoader.LoadPkcs12(pkcs12, password, X509KeyStorageFlags.UserKeySet); }
     finally { CryptographicOperations.ZeroMemory(pkcs12); }
 }
 
+/// <summary>Verifies loopback HTTPS using only per-client trust.</summary>
+/// <param name="mode">Opaque tunnel or captured HTTPS scenario.</param>
+/// <param name="manifest">Fixture manifest path.</param>
+/// <param name="rootFile">Public ProxyGuy CA in PEM format.</param>
+/// <param name="proxyPort">Loopback proxy port.</param>
+/// <returns>A task that completes when all checks pass.</returns>
 static async Task RunClient(string mode, string manifest, string rootFile, int proxyPort)
 {
     var origin = JsonSerializer.Deserialize<OriginManifest>(await File.ReadAllTextAsync(manifest))!;
-    using var originRoot = new X509Certificate2(origin.Root);
+    using var originRoot = X509CertificateLoader.LoadCertificate(origin.Root);
     using var proxyRoot = X509Certificate2.CreateFromPem(await File.ReadAllTextAsync(rootFile));
     Check(!proxyRoot.HasPrivateKey, "exported ProxyGuy certificate must not contain the private key");
     using var scoped = CreateClient(proxyPort, proxyRoot);

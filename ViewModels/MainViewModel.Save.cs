@@ -46,6 +46,8 @@ public partial class MainViewModel
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveSessionHarAsync() => SaveHarAsync("Session", _session.Snapshot);
 
+    /// <summary>Confirms and exports captured requests as a Postman collection.</summary>
+    /// <returns>A task that completes after the export or cancellation.</returns>
     [RelayCommand(CanExecute = nameof(CanStartExport))]
     private Task SaveSessionPostmanAsync() => RunExportAsync(async cancellationToken =>
     {
@@ -55,9 +57,9 @@ public partial class MainViewModel
             Notice = "No retained requests in the session.";
             return;
         }
-        var page = Shell.Current?.CurrentPage ?? Application.Current?.MainPage
+        var page = Shell.Current?.CurrentPage ?? Application.Current?.Windows.FirstOrDefault()?.Page
             ?? throw new InvalidOperationException("No window is available to confirm the Postman export.");
-        if (!await page.DisplayAlert("Export sensitive request data?",
+        if (!await page.DisplayAlertAsync("Export sensitive request data?",
             "Postman collections can contain credentials, query values, and request bodies. Only share this file with trusted recipients.",
             "Export", "Cancel"))
         {
@@ -222,6 +224,11 @@ public partial class MainViewModel
     }
 
 #if WINDOWS
+    /// <summary>Uses the native picker and atomically writes an export after any replacement consent.</summary>
+    /// <param name="fileName">Suggested name for the export.</param>
+    /// <param name="write">Callback that writes the export contents.</param>
+    /// <param name="cancellationToken">Token for cancelling selection or writing.</param>
+    /// <returns>A task that completes after the export or cancellation.</returns>
     private static async Task SaveWindowsExportAsync(string fileName, Func<Stream, CancellationToken, Task> write,
         CancellationToken cancellationToken, Action? beforeWrite = null)
     {
@@ -231,9 +238,9 @@ public partial class MainViewModel
         await Task.Run(() => AtomicExportFile.WriteAsync(path, write, () => MainThread.InvokeOnMainThreadAsync(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var page = Shell.Current?.CurrentPage ?? Application.Current?.MainPage
+            var page = Shell.Current?.CurrentPage ?? Application.Current?.Windows.FirstOrDefault()?.Page
                 ?? throw new InvalidOperationException("No workspace window is available to confirm replacing the file.");
-            return page.DisplayAlert("Replace existing file?",
+            return page.DisplayAlertAsync("Replace existing file?",
                 $"'{Path.GetFileName(path)}' already exists. Replacing it will discard its current contents.",
                 "Replace file", "Keep existing file");
         }), cancellationToken), cancellationToken);

@@ -93,19 +93,22 @@ public partial class CertificateViewModel : ObservableObject
     [RelayCommand]
     private Task UninstallCertificate() => ChangeTrustAsync(trust: false);
 
+    /// <summary>Confirms the active fingerprint before changing Windows trust.</summary>
+    /// <param name="trust">Whether to add or remove trust.</param>
+    /// <returns>A task that completes after the user decision and any store update.</returns>
     private async Task ChangeTrustAsync(bool trust)
     {
         var fingerprint = Fingerprint;
-        var page = Application.Current?.MainPage;
+        var page = Shell.Current?.CurrentPage ?? Application.Current?.Windows.FirstOrDefault()?.Page;
         if (!CanChangeTrust || page is null)
             return;
 
         var confirmed = trust
-            ? await page.DisplayAlert("¿Confiar en el certificado raíz?",
+            ? await page.DisplayAlertAsync("¿Confiar en el certificado raíz?",
                 "Windows confiará en certificados HTTPS firmados por ProxyGuy para tu usuario. " +
                 "Esto permite inspeccionar el tráfico HTTPS de los hosts de la lista SSL. " +
                 $"Acepta sólo si deseas permitir esta inspección.\n\nSHA-256: {fingerprint}", "Confiar", "Cancelar")
-            : await page.DisplayAlert("¿Retirar la confianza?",
+            : await page.DisplayAlertAsync("¿Retirar la confianza?",
                 $"Se quitará la confianza para tu usuario en este certificado raíz.\n\nSHA-256: {fingerprint}",
                 "Retirar confianza", "Cancelar");
         if (!confirmed)
@@ -126,12 +129,16 @@ public partial class CertificateViewModel : ObservableObject
         }
     }
 
+    /// <summary>Displays certificate feedback on the active workspace page.</summary>
+    /// <param name="title">Dialog title.</param>
+    /// <param name="message">Dialog content.</param>
+    /// <returns>A task that completes when the dialog closes.</returns>
     private static Task ShowAlert(string title, string message)
     {
-        var page = Application.Current?.MainPage;
+        var page = Shell.Current?.CurrentPage ?? Application.Current?.Windows.FirstOrDefault()?.Page;
         if (page == null)
             return Task.CompletedTask;
 
-        return page.DisplayAlert(title, message, "OK");
+        return page.DisplayAlertAsync(title, message, "OK");
     }
 }

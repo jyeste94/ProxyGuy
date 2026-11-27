@@ -25,10 +25,12 @@ public partial class PhpIntegrationViewModel : ObservableObject
         }
     }
 
+    /// <summary>Detects PHP configuration candidates and lets the user choose one.</summary>
+    /// <returns>A task that completes after any candidate selection.</returns>
     [RelayCommand]
     private async Task DetectPath()
     {
-        var page = Application.Current?.MainPage;
+        var page = Shell.Current?.CurrentPage ?? Application.Current?.Windows.FirstOrDefault()?.Page;
         if (page is null) return;
         try
         {
@@ -39,7 +41,7 @@ public partial class PhpIntegrationViewModel : ObservableObject
                 await ShowAlert("PHP integration", "No new php.ini was found using PHPRC or PATH. Select your server's configuration manually.");
                 return;
             }
-            var selected = await page.DisplayActionSheet("Select a detected PHP configuration", "Cancel", null, candidates);
+            var selected = await page.DisplayActionSheetAsync("Select a detected PHP configuration", "Cancel", null, candidates);
             if (selected is not null && candidates.Contains(selected, PhpIniLease.PathComparer))
                 Manager.AddPath(selected);
         }
@@ -78,12 +80,16 @@ public partial class PhpIntegrationViewModel : ObservableObject
         Manager.PhpIniPaths.Remove(path);
     }
 
+    /// <summary>Displays PHP integration feedback on the active workspace page.</summary>
+    /// <param name="title">Dialog title.</param>
+    /// <param name="message">Dialog content.</param>
+    /// <returns>A task that completes when the dialog closes.</returns>
     private static Task ShowAlert(string title, string message)
     {
-        var page = Application.Current?.MainPage;
+        var page = Shell.Current?.CurrentPage ?? Application.Current?.Windows.FirstOrDefault()?.Page;
         if (page == null)
             return Task.CompletedTask;
 
-        return page.DisplayAlert(title, message, "OK");
+        return page.DisplayAlertAsync(title, message, "OK");
     }
 }

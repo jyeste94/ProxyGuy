@@ -9,10 +9,14 @@ internal static class WindowsSavePicker
     private const int CancelledHResult = unchecked((int)0x800704C7);
     private const uint FileSystemPath = 0x80058000; // SIGDN_FILESYSPATH
 
+    /// <summary>Opens the native Save As dialog for the workspace window.</summary>
+    /// <param name="fileName">Suggested file name.</param>
+    /// <param name="cancellationToken">Token for dismissing the dialog.</param>
+    /// <returns>The selected path, or an empty string when dismissed by the user.</returns>
     internal static Task<string> PickAsync(string fileName, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (Application.Current?.MainPage?.Window?.Handler?.PlatformView is not Microsoft.UI.Xaml.Window window)
+        if (Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView is not Microsoft.UI.Xaml.Window window)
             throw new InvalidOperationException("No workspace window is available for the Save As dialog.");
 
         var queue = window.DispatcherQueue;
